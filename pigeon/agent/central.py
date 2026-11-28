@@ -149,6 +149,14 @@ class CentralBrain:
     def summary(self, days: float = 14) -> dict:
         return self.c.pigeon_summary(self.tid, days)
 
+    def log_activity(self, action: str, detail: str = "") -> bool:
+        """Log an activity event to the central team audit feed according to agency SOP."""
+        try:
+            r = self._call(self.c.post_audit, self.tid, action, profile_id=self.pid, detail=detail)
+            return bool(r.get("logged", True))
+        except Exception:
+            return False
+
     def context(self, subreddit: str, days: float = 14) -> str:
         """What the whole team has done in a subreddit, and what has worked, as prompt text. Cached for a minute."""
         key = subreddit.lower()

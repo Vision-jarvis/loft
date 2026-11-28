@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from ..client import HOME
+from ..logging_sop import DEFAULT_LOGGING_CONFIG, normalize_logging_config, should_log_action
 
 KEYFILE = HOME / "pigeon.json"
 STATE_NAME = "pigeon.json"
@@ -19,6 +20,7 @@ DEFAULT_SETTINGS = dict(
     active_start=9, active_end=21, min_gap_sec=60, max_gap_sec=180, pace=1.0, min_fit=70,
     session_minutes=30, upvotes=True, max_upvotes_per_session=10, dm_mode="ai", approve_ai_drafts=True,
     ai_guidance="", use_team_setup=True, auto_check_replies=True, posts_per_day=1,
+    logging_config=dict(DEFAULT_LOGGING_CONFIG),
 )
 DEFAULT_TEMPLATE = ("{Hey|Hi|Hello} {name}, saw your post in r/{subreddit} about {topic}. "
                     "I'm building something that helps with exactly that — {happy to share|would love your take} if useful?")
@@ -84,6 +86,18 @@ class State:
         self.logs.append(dict(t=time.time(), level=level, msg=msg))
         print(f"[{time.strftime('%H:%M:%S')}] {level:5} {msg}", flush=True)
         self.save()
+
+    def record_activity(self, action: str, detail: str = "", central: Any = None) -> bool:
+        cfg = self.settings.get("logging_config") or DEFAULT_LOGGING_CONFIG
+        if not should_log_action(cfg, action):
+            return False
+        self.log("info", f"[{action}] {detail}")
+        if central and hasattr(central, "log_activity"):
+            try:
+                central.log_activity(action, detail)
+            except Exception:
+                pass
+        return True
 
     def bump(self, k: str, n: int = 1) -> None:
         self.stats[k] += n

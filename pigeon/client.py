@@ -243,8 +243,22 @@ class Client:
     def remove_member(self, tid: int, uid: int) -> dict:
         return self.j("DELETE", f"/teams/{tid}/members/{uid}")
 
-    def audit(self, tid: int, limit: int = 100) -> list:
-        return self.j("GET", f"/teams/{tid}/audit", params={"limit": limit})
+    def audit(self, tid: int, limit: int = 100, category: Optional[str] = None, profile_id: Optional[int] = None) -> list:
+        params: dict[str, Any] = {"limit": limit}
+        if category:
+            params["category"] = category
+        if profile_id:
+            params["profile_id"] = profile_id
+        return self.j("GET", f"/teams/{tid}/audit", params=params)
+
+    def post_audit(self, tid: int, action: str, profile_id: Optional[int] = None, detail: str = "") -> dict:
+        return self.j("POST", f"/teams/{tid}/audit", {"action": action, "profile_id": profile_id, "detail": detail})
+
+    def logging_config(self, tid: int) -> dict:
+        return self.j("GET", f"/teams/{tid}/pigeon/logging")
+
+    def set_logging_config(self, tid: int, config: dict) -> dict:
+        return self.j("PUT", f"/teams/{tid}/pigeon/logging", {"config": config})
 
     def rotation_preview(self, tid: int) -> dict:
         return self.j("GET", f"/teams/{tid}/rotation/preview")

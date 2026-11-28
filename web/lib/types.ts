@@ -24,6 +24,22 @@ export type PigeonState = {
   templates?: { id: number; name: string; settings: Record<string, unknown> }[]; runners?: { id: number; name: string; url: string }[];
 };
 export type Lead = { username: string; fit: number; status: string; subreddit?: string; reason: string; message?: string; error?: string };
+export type LoggingPreset = "full" | "standard" | "safety_only" | "stealth" | "custom";
+export type LoggingConfig = {
+  preset: LoggingPreset;
+  log_browse: boolean;
+  log_dwell: boolean;
+  log_upvote: boolean;
+  log_join: boolean;
+  log_proxy: boolean;
+  log_fingerprint: boolean;
+  log_session: boolean;
+  log_errors: boolean;
+  log_governor: boolean;
+  log_pause: boolean;
+  log_ratelimit: boolean;
+  log_warmup: boolean;
+};
 export type Overview = {
   profiles: number; members: number; members_without_key: string[]; running: { name: string; email: string; device: string }[];
   bytes: number; versions: number; open_invites: number; key_epoch: number; rotating: boolean; last_rotation: number | null;

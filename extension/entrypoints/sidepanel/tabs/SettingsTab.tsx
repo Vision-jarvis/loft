@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { keyCheckMessage, parseNum, validateSettings } from '../../../lib/panel';
 import { dmCap } from '../../../lib/safety';
 import { planStatus } from '../../../lib/sop/plan';
-import { DEFAULT_SETTINGS, EMPTY_WARMUP } from '../../../lib/storage';
+import { DEFAULT_SETTINGS, DEFAULT_LOGGING_CONFIG, EMPTY_WARMUP } from '../../../lib/storage';
 import { useStore } from '../../../lib/useStore';
-import type { Settings } from '../../../lib/types';
+import type { Settings, LoggingConfig } from '../../../lib/types';
 import { Field, Notice, Toggle, send } from '../ui';
 
 /** A number box that keeps what you type and only saves valid values (no 0 while the box is empty). */
@@ -117,6 +117,32 @@ export default function SettingsTab() {
         {s.upvotes && <NumField label="Max upvotes per session" value={s.maxUpvotesPerSession} min={0} int onSave={save('maxUpvotesPerSession')} />}
         <Toggle disabled={planOn} checked={s.autoSchedule} onChange={(v) => set({ autoSchedule: v })} label="Run sessions automatically" hint={planOn ? 'Controlled by your warm-up plan while it runs.' : 'Starts an Autopilot session during active hours. Needs the browser open.'} />
         {s.autoSchedule && !planOn && <NumField label="Sessions per day" value={s.sessionsPerDay} min={1} int onSave={save('sessionsPerDay')} />}
+      </div>
+
+      <div className="card">
+        <h3>Agency Logging SOP</h3>
+        <p className="mut small mb-8">Customize what activity events this device records for agency compliance reporting.</p>
+        <Field label="SOP Preset" hint="Standard balances detail; Full Audit logs all micro-actions; Safety Only focuses on compliance.">
+          <select value={s.loggingConfig?.preset || 'standard'} onChange={(e) => {
+            const p = e.target.value as LoggingConfig['preset'];
+            const cur = s.loggingConfig || DEFAULT_LOGGING_CONFIG;
+            if (p === 'full') set({ loggingConfig: { ...cur, preset: 'full', logBrowse: true, logDwell: true, logUpvote: true, logJoin: true, logProxy: true, logFingerprint: true, logSession: true, logErrors: true, logGovernor: true, logPause: true, logRatelimit: true, logWarmup: true } });
+            else if (p === 'standard') set({ loggingConfig: { ...cur, preset: 'standard', logBrowse: true, logDwell: true, logUpvote: true, logJoin: true, logProxy: true, logFingerprint: false, logSession: true, logErrors: true, logGovernor: true, logPause: false, logRatelimit: true, logWarmup: true } });
+            else if (p === 'safety_only') set({ loggingConfig: { ...cur, preset: 'safety_only', logBrowse: false, logDwell: false, logUpvote: false, logJoin: false, logProxy: true, logFingerprint: false, logSession: true, logErrors: true, logGovernor: true, logPause: true, logRatelimit: true, logWarmup: true } });
+            else if (p === 'stealth') set({ loggingConfig: { ...cur, preset: 'stealth', logBrowse: false, logDwell: false, logUpvote: false, logJoin: false, logProxy: false, logFingerprint: false, logSession: true, logErrors: true, logGovernor: false, logPause: false, logRatelimit: true, logWarmup: false } });
+          }}>
+            <option value="standard">Standard Agency SOP</option>
+            <option value="full">Full Audit</option>
+            <option value="safety_only">Safety &amp; Compliance Only</option>
+            <option value="stealth">Stealth / Minimal</option>
+          </select>
+        </Field>
+        <div className="mt-8" />
+        <Toggle checked={s.loggingConfig?.logBrowse ?? true} onChange={(v) => set({ loggingConfig: { ...(s.loggingConfig || DEFAULT_LOGGING_CONFIG), preset: 'custom', logBrowse: v } })} label="Log Subreddit Browsing" hint="Record subreddit visits and scan summaries" />
+        <Toggle checked={s.loggingConfig?.logDwell ?? true} onChange={(v) => set({ loggingConfig: { ...(s.loggingConfig || DEFAULT_LOGGING_CONFIG), preset: 'custom', logDwell: v } })} label="Log Dwell &amp; Reading Times" hint="Record post reading dwell durations" />
+        <Toggle checked={s.loggingConfig?.logUpvote ?? true} onChange={(v) => set({ loggingConfig: { ...(s.loggingConfig || DEFAULT_LOGGING_CONFIG), preset: 'custom', logUpvote: v } })} label="Log Upvotes" hint="Record post and comment upvotes" />
+        <Toggle checked={s.loggingConfig?.logProxy ?? true} onChange={(v) => set({ loggingConfig: { ...(s.loggingConfig || DEFAULT_LOGGING_CONFIG), preset: 'custom', logProxy: v } })} label="Log Proxy Exit IPs" hint="Audit proxy IP checks and changes" />
+        <Toggle checked={s.loggingConfig?.logGovernor ?? true} onChange={(v) => set({ loggingConfig: { ...(s.loggingConfig || DEFAULT_LOGGING_CONFIG), preset: 'custom', logGovernor: v } })} label="Log Governor Limits" hint="Record quota hits, DM limits, and cooldown pauses" />
       </div>
 
       <div className="card">

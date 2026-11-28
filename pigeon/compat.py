@@ -16,7 +16,11 @@ def default_dir(new: str, old: str, markers: tuple[str, ...] = ()) -> Path:
     A folder only counts as ours if it contains one of `markers` (e.g. config.json): `~/.pigeon-app` can belong to something else entirely, and
     must not hide the data in `~/.loft`. With no markers, any existing old folder counts."""
     n, o = Path("~/" + new).expanduser(), Path("~/" + old).expanduser()
-    ours = lambda d: d.is_dir() and (not markers or any((d / m).exists() for m in markers))
+    def ours(d: Path) -> bool:
+        try:
+            return d.is_dir() and (not markers or any((d / m).exists() for m in markers))
+        except OSError:
+            return False
     return o if ours(o) and not ours(n) else n
 
 

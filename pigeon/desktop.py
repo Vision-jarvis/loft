@@ -686,9 +686,25 @@ def make_app() -> FastAPI:
         return import_team(c, team(c), base64.b64decode(body["data"]), body["passphrase"], log=lambda m: None)
 
     @app.get("/api/audit")
-    def audit():
+    def audit(category: Optional[str] = None, profile_id: Optional[int] = None):
         c = client()
-        return c.audit(team(c), 200)
+        return c.audit(team(c), 200, category=category, profile_id=profile_id)
+
+    @app.post("/api/audit")
+    def post_audit_route(body: dict):
+        c = client()
+        return c.post_audit(team(c), body["action"], profile_id=body.get("profile_id"), detail=body.get("detail", ""))
+
+    @app.get("/api/logging")
+    def get_logging():
+        c = client()
+        return c.logging_config(team(c))
+
+    @app.put("/api/logging")
+    def put_logging(body: dict):
+        c = client()
+        cfg = body.get("config", body)
+        return c.set_logging_config(team(c), cfg)
 
     @app.get("/api/apikey")
     def get_api_key(request: Request):

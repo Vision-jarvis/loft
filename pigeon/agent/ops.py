@@ -16,9 +16,10 @@ from . import brain
 from .central import CentralBrain
 from .llm import Llm
 from .state import DEFAULT_SETTINGS, DEFAULT_TEMPLATE, State
+from ..logging_sop import normalize_logging_config
 
 # settings the team shares (the account-level safety ones, like caps, hours and username, always stay per account)
-SHARED_SETTINGS = ("min_fit", "dm_mode", "approve_ai_drafts", "ai_guidance", "upvotes", "max_upvotes_per_session", "session_minutes")
+SHARED_SETTINGS = ("min_fit", "dm_mode", "approve_ai_drafts", "ai_guidance", "upvotes", "max_upvotes_per_session", "session_minutes", "logging_config")
 PRODUCT_LISTS = ("personas", "painPhrases", "buyingSignals", "competitors", "subredditIdeas", "searchQueries")
 PRODUCT_TEXT = ("name", "summary", "offer", "icp")
 

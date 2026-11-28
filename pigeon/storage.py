@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS pigeon_accounts(team_id {int} NOT NULL, profile_id {i
   updated {real} NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS pigeon_acct_user ON pigeon_accounts(team_id, username);
 CREATE TABLE IF NOT EXISTS pigeon_config(team_id {int} PRIMARY KEY, setup TEXT NOT NULL DEFAULT '', limits TEXT NOT NULL DEFAULT '{{}}',
-  version {int} NOT NULL, updated {real} NOT NULL, updated_by {int});
+  logging TEXT NOT NULL DEFAULT '{{}}', version {int} NOT NULL, updated {real} NOT NULL, updated_by {int});
 CREATE TABLE IF NOT EXISTS rotation_stage(team_id {int}, profile_id {int}, epoch {int} NOT NULL,
   fingerprint TEXT NOT NULL, proxy TEXT, has_data {int} NOT NULL, PRIMARY KEY(team_id, profile_id));
 """
@@ -106,6 +106,10 @@ class Database:
         with self.tx() as con:
             for stmt in filter(str.strip, ddl.split(";")):
                 con.execute(stmt)
+            try:
+                con.execute("ALTER TABLE pigeon_config ADD COLUMN logging TEXT NOT NULL DEFAULT '{}'")
+            except Exception:
+                pass
 
     @contextmanager
     def tx(self) -> Iterator[Con]:

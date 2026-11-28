@@ -51,6 +51,9 @@ class Agent:
         self.fails = 0
         self.deferred: set[str] = set()  # leads parked this session by a per-subreddit team limit
 
+    def record(self, action: str, detail: str = "") -> bool:
+        return self.st.record_activity(action, detail, central=self.central)
+
     @property
     def s(self) -> dict:
         return self.st.settings
@@ -146,6 +149,7 @@ class Agent:
             if ok and not r.get("already"):
                 self.upvotes += 1
                 self.st.bump("upvotes")
+                self.record("action.upvote", f"{scope} {permalink}")
         finally:
             if claim:
                 self.central.finish(claim, "done" if ok else "failed")
@@ -170,6 +174,7 @@ class Agent:
     def visit_subreddit(self, sub: dict) -> None:
         name = sub["name"]
         self.st.log("info", f"Browsing r/{name}")
+        self.record("action.browse", f"r/{name}")
         self.b.hud(f"🕊 Browsing <b>r/{name}</b>")
         self.b.click_nav(f"/r/{name}", f"{REDDIT}/r/{name}/")
         sub["last_visited"] = time.time()
@@ -178,8 +183,10 @@ class Agent:
         br = self.b.cmd({"cmd": "browse", "maxPosts": 25, "seconds": round(clamp(lognormal(36, 0.35), 18, 85))}, 300)
         posts = br.get("posts") or []
         self.st.log("info", f"Read {len(posts)} posts in r/{name}")
+        self.record("action.browse", f"r/{name} ({len(posts)} posts scanned)")
         if not posts:
             self.st.log("warn", f"No posts could be read in r/{name} — Reddit's DOM may have changed or the page didn't load.")
+            self.record("infra.error", f"no posts readable in r/{name}")
             self.snap(f"no-posts-{name}")
             return
 
@@ -196,6 +203,8 @@ class Agent:
             self.b.hud(f"🕊 Reading <b>{p['title'][:40]}…</b>")
             self.b.click_nav(p["permalink"], REDDIT + p["permalink"])
             rp = self.b.cmd({"cmd": "readPost"}, 240)
+            dwell = rp.get("dwell") or rp.get("seconds") or 30
+            self.record("action.read", f"r/{name}: '{p['title'][:60]}' ({dwell}s)")
             if r["fit"] >= 75:
                 self.maybe_upvote("post", p["permalink"], p["author"])
             self.maybe_draft_opportunity(rp.get("post") or p, r)
@@ -273,16 +282,19 @@ class Agent:
             self.snap(f"dm-{code}")  # a missing button or composer usually means Reddit's markup changed
         if code == "rate-limit":
             governor.pause_for(self.st, 6 * 3600)
+            self.record("safety.ratelimit", "Reddit rate limiting: paused DMs for 6 hours")
             self.st.log("warn", "Reddit is rate limiting DMs. Paused DMs for 6 hours.")
             raise _Outcome()
         if code == "captcha":
             governor.pause_for(self.st, 24 * 3600)
+            self.record("safety.ratelimit", "Captcha shown: paused for 24 hours")
             self.st.log("warn", "Captcha shown. Paused for 24h — solve it by hand in this profile (`pigeon run ID`), then resume.")
             raise _Outcome()
         if code != "blocked":
             self.fails += 1
             if self.fails >= 3:
                 governor.pause_for(self.st, 3600)
+                self.record("safety.pause", "3 DM failures in a row: paused for 1 hour")
                 self.st.log("warn", "DM flow failed 3 times in a row — Reddit's chat UI may have changed. Stopping. Check the log.")
                 raise _Outcome()
 
@@ -294,6 +306,7 @@ class Agent:
             if not g["ok"]:
                 if g.get("hard"):
                     self.st.log("info", f"DMs held: {g['reason']}")
+                    self.record("safety.governor", f"DMs held: {g['reason']}")
                 return bool(g.get("hard"))
             ready = lambda: [l for l in self.st.list_leads() if l["status"] == "ready" and l.get("message")
                              and l["username"].lower() not in self.deferred]

@@ -20,6 +20,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from .compat import default_dir, env, server_db_file
+from .logging_sop import DEFAULT_LOGGING_CONFIG, normalize_logging_config, should_log_action
 from .storage import Conflict, Database, open_blobs
 
 ROLES = ("owner", "admin", "member")
@@ -187,7 +188,18 @@ class PigeonAccount(BaseModel):
 class PigeonConfigIn(BaseModel):
     setup: Optional[str] = None  # the team's shared Pigeon setup, sealed by the client (the server can't read it)
     limits: Optional[dict] = None  # plain numbers: the server enforces them
+    logging: Optional[dict] = None  # agency logging SOP
     base_version: int = 0
+
+
+class AuditIn(BaseModel):
+    action: str
+    profile_id: Optional[int] = None
+    detail: str = ""
+
+
+class LoggingIn(BaseModel):
+    config: dict
 
 
 def create_app(data_dir: str | Path | None = None, open_signup: Optional[bool] = None,
@@ -474,12 +486,37 @@ def create_app(data_dir: str | Path | None = None, open_signup: Optional[bool] =
                 "last_rotation": last_rot, "recent": recent}
 
     @app.get("/teams/{tid}/audit")
-    def get_audit(tid: int, limit: int = 200, user=Depends(current_user)):
+    def get_audit(tid: int, limit: int = 200, category: Optional[str] = None, profile_id: Optional[int] = None,
+                  user=Depends(current_user)):
         with db.tx() as con:
-            need_role(con, tid, user, "owner", "admin")
-            rows = con.execute("SELECT a.*,u.email FROM audit a LEFT JOIN users u ON u.id=a.user_id "
-                               "WHERE team_id=? ORDER BY a.id DESC LIMIT ?", (tid, min(limit, 1000))).fetchall()
+            need_role(con, tid, user, "owner", "admin", "member")
+            q = "SELECT a.*,u.email FROM audit a LEFT JOIN users u ON u.id=a.user_id WHERE a.team_id=?"
+            args: list[Any] = [tid]
+            if profile_id:
+                q += " AND a.profile_id=?"
+                args.append(profile_id)
+            if category == "actions":
+                q += " AND a.action LIKE 'action.%'"
+            elif category == "infra":
+                q += " AND a.action LIKE 'infra.%'"
+            elif category == "safety":
+                q += " AND a.action LIKE 'safety.%'"
+            elif category == "team":
+                q += " AND a.action NOT LIKE 'action.%' AND a.action NOT LIKE 'infra.%' AND a.action NOT LIKE 'safety.%'"
+            q += " ORDER BY a.id DESC LIMIT ?"
+            args.append(min(limit, 1000))
+            rows = con.execute(q, args).fetchall()
         return [dict(r) for r in rows]
+
+    @app.post("/teams/{tid}/audit")
+    def post_audit_event(tid: int, body: AuditIn, user=Depends(current_user)):
+        with db.tx() as con:
+            need_role(con, tid, user, "owner", "admin", "member")
+            cfg = pcfg(con, tid)["logging"]
+            if not should_log_action(cfg, body.action):
+                return {"ok": True, "logged": False, "reason": "suppressed by team logging SOP"}
+            audit(con, tid, user["id"], body.action, body.profile_id, body.detail)
+        return {"ok": True, "logged": True}
 
     # ------------------------------------------------------------ folders
     @app.get("/teams/{tid}/folders")
@@ -977,8 +1014,16 @@ def create_app(data_dir: str | Path | None = None, open_signup: Optional[bool] =
 
     def pcfg(con, tid: int) -> dict:
         r = con.execute("SELECT * FROM pigeon_config WHERE team_id=?", (tid,)).fetchone()
-        return {"version": r["version"], "setup": r["setup"], "limits": json.loads(r["limits"]), "updated": r["updated"]} if r \
-            else {"version": 0, "setup": "", "limits": {}, "updated": 0.0}
+        if not r:
+            return {"version": 0, "setup": "", "limits": {}, "logging": dict(DEFAULT_LOGGING_CONFIG), "updated": 0.0}
+        r_keys = r.keys() if hasattr(r, "keys") else [col[0] for col in con.raw.description]
+        log_raw = r["logging"] if "logging" in r_keys and r["logging"] else "{}"
+        try:
+            log_dict = json.loads(log_raw)
+        except Exception:
+            log_dict = {}
+        return {"version": r["version"], "setup": r["setup"], "limits": json.loads(r["limits"]),
+                "logging": normalize_logging_config(log_dict), "updated": r["updated"]}
 
     def pused(con, tid: int, kind: str, since: float, subreddit: str = "") -> int:
         q, args = ("SELECT COUNT(*) n FROM pigeon_events WHERE team_id=? AND kind=? AND status IN ('claimed','done') AND at>?",
@@ -1167,12 +1212,32 @@ def create_app(data_dir: str | Path | None = None, open_signup: Optional[bool] =
                 raise HTTPException(409, f"someone published a newer setup (version {cur['version']}); pull it first")
             setup = cur["setup"] if body.setup is None else body.setup
             limits = cur["limits"] if body.limits is None else {k: v for k, v in body.limits.items() if isinstance(v, int) and v > 0}
-            con.execute("INSERT INTO pigeon_config(team_id,setup,limits,version,updated,updated_by) VALUES(?,?,?,?,?,?) "
-                        "ON CONFLICT(team_id) DO UPDATE SET setup=excluded.setup, limits=excluded.limits, version=excluded.version, "
+            logging_cfg = cur["logging"] if body.logging is None else normalize_logging_config(body.logging)
+            con.execute("INSERT INTO pigeon_config(team_id,setup,limits,logging,version,updated,updated_by) VALUES(?,?,?,?,?,?,?) "
+                        "ON CONFLICT(team_id) DO UPDATE SET setup=excluded.setup, limits=excluded.limits, logging=excluded.logging, version=excluded.version, "
                         "updated=excluded.updated, updated_by=excluded.updated_by",
-                        (tid, setup, json.dumps(limits), cur["version"] + 1, time.time(), user["id"]))
+                        (tid, setup, json.dumps(limits), json.dumps(logging_cfg), cur["version"] + 1, time.time(), user["id"]))
             audit(con, tid, user["id"], "pigeon.config", detail=f"version {cur['version'] + 1}")
         return {"version": cur["version"] + 1}
+
+    @app.get("/teams/{tid}/pigeon/logging")
+    def get_logging_sop_route(tid: int, user=Depends(current_user)):
+        with db.tx() as con:
+            need_role(con, tid, user, "owner", "admin", "member")
+            return {"config": pcfg(con, tid)["logging"]}
+
+    @app.put("/teams/{tid}/pigeon/logging")
+    def put_logging_sop_route(tid: int, body: LoggingIn, user=Depends(current_user)):
+        with db.tx() as con:
+            need_role(con, tid, user, "owner", "admin")
+            cur = pcfg(con, tid)
+            clean = normalize_logging_config(body.config)
+            con.execute("INSERT INTO pigeon_config(team_id,setup,limits,logging,version,updated,updated_by) "
+                        "VALUES(?,?,?,?,?,?,?) "
+                        "ON CONFLICT(team_id) DO UPDATE SET logging=excluded.logging, updated=excluded.updated, updated_by=excluded.updated_by",
+                        (tid, cur["setup"], json.dumps(cur["limits"]), json.dumps(clean), cur["version"], time.time(), user["id"]))
+            audit(con, tid, user["id"], "pigeon.logging_config", detail=f"preset {clean.get('preset', 'custom')}")
+        return {"ok": True, "config": clean}
 
     @app.get("/health")
     def health():

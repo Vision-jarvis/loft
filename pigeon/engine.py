@@ -486,6 +486,10 @@ def open_profile(client: Client, pid: int, *, headless: bool = False, home: Path
         expect: dict = {}
         opts = prepare_launch(info, local.data, headless, seed=str(pid), log=log, expect=expect)
         log(f"launching '{info['name']}'" + (f" via {info['proxy']['server']}" if info.get("proxy") else ""))
+        try:
+            client.post_audit(tid, "infra.session", pid, f"started on {client.device}")
+        except Exception:
+            pass
         err: Optional[BaseException] = None
         with Camoufox(**opts) as context:
             context.pigeon_info = info  # type: ignore[attr-defined]
@@ -494,6 +498,13 @@ def open_profile(client: Client, pid: int, *, headless: bool = False, home: Path
                 bad = [r for r in context.pigeon_audit if not r["ok"]]
                 log("identity consistent with the exit IP and language" if not bad else
                     "WARNING identity mismatch: " + "; ".join(f"{r['signal']} is {r['actual']}, expected {r['expected']}" for r in bad))
+                try:
+                    if info.get("proxy"):
+                        client.post_audit(tid, "infra.proxy", pid, f"proxy {info['proxy'].get('server', '')}")
+                    aud_status = "verified" if not bad else f"{len(bad)} warnings"
+                    client.post_audit(tid, "infra.fingerprint", pid, f"canvas/os {aud_status}")
+                except Exception:
+                    pass
             except Exception as e:
                 context.pigeon_audit = []  # type: ignore[attr-defined]
                 log(f"(identity audit skipped: {type(e).__name__}: {str(e)[:80]})")
@@ -501,7 +512,15 @@ def open_profile(client: Client, pid: int, *, headless: bool = False, home: Path
                 yield context
             except BaseException as e:  # still sync what the session did, then re-raise
                 err = e
+                try:
+                    client.post_audit(tid, "infra.error", pid, f"{type(e).__name__}: {str(e)[:100]}")
+                except Exception:
+                    pass
         stop.set()
+        try:
+            client.post_audit(tid, "infra.session", pid, "stopped")
+        except Exception:
+            pass
 
         blob = pack(local.data)
         try:
