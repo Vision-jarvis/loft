@@ -7,7 +7,7 @@ from tests.ux_harness import SETTINGS_WIN, FakeApi, browser, close_settings, nee
 
 pytestmark = [needs_ui]
 
-ALL = ["Personal", "Appearance", "Members", "Templates", "Cloud runners", "Automation API", "Teams"]  # AI key and Security and backups removed on request
+ALL = ["Personal", "Appearance", "Logging SOP", "Members", "Templates", "Cloud runners", "Automation API", "Teams"]  # AI key and Security and backups removed on request
 pane = lambda page: page.inner_text(f"{SETTINGS_WIN} [data-settings-section]:visible")
 names = lambda page: [t.strip() for t in page.locator(f"{SETTINGS_WIN} [role=tab]").all_inner_texts()]
 

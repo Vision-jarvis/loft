@@ -489,7 +489,7 @@ def create_app(data_dir: str | Path | None = None, open_signup: Optional[bool] =
     def get_audit(tid: int, limit: int = 200, category: Optional[str] = None, profile_id: Optional[int] = None,
                   user=Depends(current_user)):
         with db.tx() as con:
-            need_role(con, tid, user, "owner", "admin", "member")
+            need_role(con, tid, user, "owner", "admin")  # the team's history (who did what, invites, roles) stays with admins
             q = "SELECT a.*,u.email FROM audit a LEFT JOIN users u ON u.id=a.user_id WHERE a.team_id=?"
             args: list[Any] = [tid]
             if profile_id:

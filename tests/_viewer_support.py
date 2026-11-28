@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import glob
 import os
+import tempfile
 import socket
 import struct
 import threading
@@ -155,5 +156,4 @@ def chromium() -> str | None:
     return None
 
 
-SHOTS = Path(os.environ.get("PIGEON_UX_SHOTS", "/private/tmp/claude-501/-Users-amanpandit-Desktop-Please/"
-                                               "9a0e24de-dd92-4fb9-b47e-cdb808d0fbc5/scratchpad/viewer-track"))
+SHOTS = Path(os.environ.get("PIGEON_UX_SHOTS", Path(tempfile.gettempdir()) / "pigeon-viewer-shots"))

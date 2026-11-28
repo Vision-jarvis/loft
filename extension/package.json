@@ -12,7 +12,7 @@
     "build": "wxt build",
     "build:firefox": "wxt build -b firefox --mv3",
     "build:firefox:testbridge": "wxt build -b firefox --mv3 -m testbridge",
-    "sync:pigeon": "wxt build && cp .output/chrome-mv3/content-scripts/reddit.js loft/pigeon/agent/assets/reddit.js",
+    "sync:pigeon": "wxt build && cp .output/chrome-mv3/content-scripts/reddit.js ../pigeon/agent/assets/reddit.js",
     "sync:loft": "npm run sync:pigeon",
     "zip": "wxt zip",
     "zip:firefox": "wxt zip -b firefox --mv3",

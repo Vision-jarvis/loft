@@ -626,7 +626,7 @@ def test_dm_is_never_retried_after_a_lost_page(page):
 def test_vendored_content_script_matches_the_extension_build():
     """Pigeon runs a copy of the extension's built content script. When the extension repo is next door and has been built, the
     copy must be identical (refresh it with `npm run sync:pigeon` in the extension repo)."""
-    built = Path(__file__).parent.parent.parent / ".output" / "chrome-mv3" / "content-scripts" / "reddit.js"
+    built = Path(__file__).parent.parent / "extension" / ".output" / "chrome-mv3" / "content-scripts" / "reddit.js"
     if not built.exists():
         pytest.skip("extension build not found next to pigeon/")
     vendored = Path(__file__).parent.parent / "pigeon" / "agent" / "assets" / "reddit.js"

@@ -747,7 +747,7 @@ function pgSetup(busy) {
 
 function pgSettings() {
   const s = PG.settings || {};
-  return `<div style="display:grid;grid-template-columns:240px 1fr;gap:6px;max-width:560px">${Object.entries(s).filter(([k]) => k !== "warmup_start").map(([k, v]) =>
+  return `<div style="display:grid;grid-template-columns:240px 1fr;gap:6px;max-width:560px">${Object.entries(s).filter(([k, v]) => k !== "warmup_start" && (v === null || typeof v !== "object"))  /* nested settings (the logging SOP) have their own page */.map(([k, v]) =>
     `<label class="small" for="set_${k}">${esc(SETTING_LABELS[k] || k)}</label>${typeof v === "boolean" ? `<input type="checkbox" id="set_${k}" data-k="${k}" ${v ? "checked" : ""}>` : `<input id="set_${k}" data-k="${k}" value="${esc(v)}">`}`).join("")}</div>
     <div class="row" style="margin-top:10px"><button class="b p" onclick="pgSaveSettings()">Save settings</button>
       <button class="b" onclick="pgGo(()=>pgOp('settings_set',{restart_warmup:true}),'warm-up restarted from today')">Restart warm-up from today</button></div>

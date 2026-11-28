@@ -186,8 +186,8 @@ export function ActivityList() {
               >
                 <span>{c.label}</span>
                 <span
-                  className={`rounded-full px-1.5 py-0.2 text-[10px] tabular-nums ${
-                    active ? "bg-white/20 text-white" : "bg-hover text-mute"
+                  className={`rounded-full px-1.5 text-xs tabular-nums ${
+                    active ? "bg-card/20 text-on-ink" : "bg-hover text-mute"
                   }`}
                 >
                   {counts[c.id]}

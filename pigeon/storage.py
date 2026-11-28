@@ -106,10 +106,12 @@ class Database:
         with self.tx() as con:
             for stmt in filter(str.strip, ddl.split(";")):
                 con.execute(stmt)
-            try:
+            # Older databases made pigeon_config before it had a logging column. Add it only when it's missing: on Postgres a
+            # failed ALTER aborts the whole transaction, so "try it and ignore the error" would roll back the schema above.
+            if self.dialect == "postgres":
+                con.execute("ALTER TABLE pigeon_config ADD COLUMN IF NOT EXISTS logging TEXT NOT NULL DEFAULT '{}'")
+            elif "logging" not in {r["name"] for r in con.execute("PRAGMA table_info(pigeon_config)").fetchall()}:
                 con.execute("ALTER TABLE pigeon_config ADD COLUMN logging TEXT NOT NULL DEFAULT '{}'")
-            except Exception:
-                pass
 
     @contextmanager
     def tx(self) -> Iterator[Con]:

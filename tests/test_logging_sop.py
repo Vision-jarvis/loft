@@ -143,3 +143,18 @@ def test_logging_sop_full_flow():
 if __name__ == "__main__":
     test_logging_sop_full_flow()
     print("ALL LOGGING SOP TESTS PASSED!")
+
+
+def test_old_database_gets_the_logging_column(tmp_path):
+    """A database made before the logging SOP gains the column on startup, and opening it again doesn't fail."""
+    import sqlite3
+    from pigeon.storage import Database
+    db_file = tmp_path / "old.db"
+    con = sqlite3.connect(db_file)
+    con.execute("CREATE TABLE pigeon_config(team_id INTEGER PRIMARY KEY, setup TEXT NOT NULL DEFAULT '', "
+                "limits TEXT NOT NULL DEFAULT '{}', version INTEGER NOT NULL, updated REAL NOT NULL, updated_by INTEGER)")
+    con.execute("INSERT INTO pigeon_config(team_id,version,updated) VALUES(1,3,0)")
+    con.commit(); con.close()
+    Database(str(db_file)); Database(str(db_file))
+    cols = [r[1] for r in sqlite3.connect(db_file).execute("PRAGMA table_info(pigeon_config)")]
+    assert "logging" in cols
