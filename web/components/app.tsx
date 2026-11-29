@@ -5,6 +5,7 @@ import { PigeonProvider } from "@/lib/store";
 import { AccountsPage } from "./accounts/accounts-page";
 import { Login } from "./login";
 import { AuthPage } from "./ui/auth-page";
+import { ActivityPage } from "./pages/activity";
 import { OverviewPage } from "./pages/overview";
 import { SECTION_IDS, SettingsDialog, type SectionId } from "./pages/settings";
 import { NavCtx, Shell, type Tab } from "./shell";
@@ -68,8 +69,7 @@ function Signed() {
     const [h, sub] = window.location.hash.slice(1).split("/");
     if (h === "team") { openSettings("members"); return; } // the old Team page
     if (h === "settings") { openSettings(sub); return; }
-    if (h === "activity") { setTabState("overview"); return; } // the old Activity page: the Overview opens its history panel
-    if (["accounts", "overview"].includes(h)) setTabState(h as Tab);
+    if (["accounts", "overview", "activity"].includes(h)) setTabState(h as Tab);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const setTab = (t: Tab, sub?: string) => {
@@ -82,7 +82,7 @@ function Signed() {
   if (noTeam) return <NoTeam />;
   return (
     <NavCtx.Provider value={setTab}><Shell tab={tab} setTab={setTab} banner={<ConnectionLost />}><fieldset disabled={!!offline} className="contents">
-      {!s.has_key ? <NoKey /> : tab === "accounts" ? <AccountsPage /> : <OverviewPage />}
+      {!s.has_key ? <NoKey /> : tab === "accounts" ? <AccountsPage /> : tab === "activity" ? <ActivityPage /> : <OverviewPage />}
     </fieldset></Shell>
     <SettingsDialog section={settings} onSection={(x) => { setSettings(x); window.history.replaceState(null, "", `#settings/${x}`); }} onClose={closeSettings} /></NavCtx.Provider>
   );

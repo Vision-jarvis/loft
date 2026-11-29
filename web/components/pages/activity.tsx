@@ -4,8 +4,10 @@ import { Compass, Eye, Fingerprint, Globe, Heart, Search, ShieldAlert, ShieldChe
 import { api } from "@/lib/api";
 import { usePigeon } from "@/lib/store";
 import type { PigeonState } from "@/lib/types";
-import { Callout, EmptyState, SkeletonRows } from "../ui/bits";
+import { Callout, EmptyState, PageHead, SkeletonRows } from "../ui/bits";
 import { Button } from "../ui/button";
+import { useNav } from "../shell";
+import { ArrowLeft } from "lucide-react";
 import { Input } from "../ui/field";
 import { When } from "../ui/when";
 
@@ -82,6 +84,7 @@ export function describe(a: AuditRow, s: PigeonState): { who: string; what: stri
       case "member.joined": return `joined the team as ${d ? `${/^[aeiou]/.test(d) ? "an" : "a"} ${ROLE[d] ?? d}` : "a member"}`;
       case "invite.created": return `created an invite for a new ${ROLE[d] ?? "member"}`;
       case "profile.created": return `created the account ${d || acct}`;
+      case "profile.edited": return `changed ${acct}'s ${d ? d.split(/,\s*/).map((f) => ({ notes: "notes", name: "name", tags: "tags", proxy: "proxy", proxy_name: "proxy name", canvas: "canvas", start_url: "start page" } as Record<string, string>)[f] ?? f.replace(/_/g, " ")).join(", ") : "settings"}`;
       case "profile.deleted": return `deleted the account ${d || acct}`;
       case "profile.started": return `opened ${acct}${d ? ` on ${d}` : ""}`;
       case "profile.stopped": return `closed ${acct}`;
@@ -181,5 +184,20 @@ export function ActivityList() {
         </ol>
       )}
     </div>
+  );
+}
+
+/** Activity history as its own page (opened from the Overview's clock button). Owners and admins only, like the log itself. */
+export function ActivityPage() {
+  const { canAdmin } = usePigeon();
+  const nav = useNav();
+  return (
+    <>
+      <button type="button" onClick={() => nav("overview")} className="mb-3 inline-flex items-center gap-1.5 text-sm text-mute hover:text-ink">
+        <ArrowLeft className="size-4" aria-hidden /> Overview
+      </button>
+      <PageHead title="Activity history" sub="Everything that changed in this team, newest first." />
+      {canAdmin ? <ActivityList /> : <EmptyState title="Only owners and admins can see the activity history" />}
+    </>
   );
 }

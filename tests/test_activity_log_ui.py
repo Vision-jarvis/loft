@@ -77,13 +77,12 @@ def test_history_counts_are_for_everything_and_filters_ask_the_server(browser):
     api.routes[r"GET /audit/counts"] = {"all": 5432, "actions": 5000, "infra": 12, "safety": 420, "team": 0}
     api.routes[r"GET /audit\?category=safety"] = [dict(at=1_700_000_000, email="owner@x.io", action="safety.ratelimit", detail="paused for 6 hours")]
     api.routes[r"GET /audit"] = [dict(at=1_700_000_000, email="owner@x.io", action="action.browse", detail="r/saas")]
-    page = open_ui(browser, api, hash="overview")
-    page.click("button[aria-label='Activity history']")
-    page.wait_for_selector("[role=dialog] >> text=browsed r/saas")
-    page.wait_for_selector("[role=dialog] button[aria-pressed]:has-text('5,432')")
-    page.click("[role=dialog] button[aria-pressed]:has-text('Limits and safety')")
-    page.wait_for_selector("[role=dialog] >> text=was slowed down by Reddit: paused for 6 hours")
+    page = open_ui(browser, api, hash="activity")
+    page.wait_for_selector("main >> text=browsed r/saas")
+    page.wait_for_selector("main button[aria-pressed]:has-text('5,432')")
+    page.click("main button[aria-pressed]:has-text('Limits and safety')")
+    page.wait_for_selector("main >> text=was slowed down by Reddit: paused for 6 hours")
     assert "GET /audit?category=safety" in api.urls
-    assert "browsed r/saas" not in page.inner_text("[role=dialog]")
-    dialog = page.inner_html("[role=dialog]")
+    assert "browsed r/saas" not in page.inner_text("main")
+    dialog = page.inner_html("main")
     assert not re.search(r"(emerald|purple|blue)-\d|text-\[\d+px\]|bg-surface", dialog), "colour tokens and the type scale only"

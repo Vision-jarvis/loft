@@ -276,9 +276,9 @@ def test_p2_6_activity_reads_as_sentences(browser):
     ]
     api.routes[r"GET /overview"] = dict(profiles=1, members=2, members_without_key=[], running=[], bytes=0, versions=0, open_invites=0,
                                         key_epoch=1, rotating=False, last_rotation=None, recent=[])
-    page = open_ui(browser, api, hash="activity")  # an old Activity link opens the Overview's history panel
+    page = open_ui(browser, api, hash="activity")  # the Activity history page
     page.wait_for_selector("text=changed bea@x.io's role to admin")
-    body = page.inner_text("[role=dialog]")
+    body = page.inner_text("main")
     assert "created the account Reddit 1" in body and "deleted the account Old one" in body and "opened a deleted account" in body
     assert "member.role" not in body and "#99" not in body and "user 2" not in body
 

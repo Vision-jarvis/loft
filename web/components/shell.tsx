@@ -10,13 +10,13 @@ import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/dr
 import { Select } from "./ui/field";
 import { glow } from "./ui/glow";
 
-export type Tab = "accounts" | "overview" | "settings";
+export type Tab = "accounts" | "overview" | "activity" | "settings";
 /** Go to another page from anywhere (e.g. the Share dialog's "Invite someone"). */
 export const NavCtx = React.createContext<(t: Tab, section?: string) => void>(() => {});
 export const useNav = () => React.useContext(NavCtx);
-const ICONS = { accounts: UserRound, overview: LayoutDashboard, settings: Settings };
+const ICONS = { accounts: UserRound, overview: LayoutDashboard, activity: LayoutDashboard, settings: Settings };
 const ROLE: Record<string, string> = { owner: "Owner", admin: "Admin", member: "Member" };
-const LABEL: Record<Tab, string> = { accounts: "Accounts", overview: "Overview", settings: "Settings" };
+const LABEL: Record<Tab, string> = { accounts: "Accounts", overview: "Overview", activity: "Activity history", settings: "Settings" };
 
 const Brand = () => (
   <div className="flex items-center gap-2.5 px-2 text-lg font-semibold tracking-tight">
@@ -28,7 +28,7 @@ const Brand = () => (
 export function Shell({ tab, setTab, banner, children }: { tab: Tab; setTab: (t: Tab) => void; banner?: React.ReactNode; children: React.ReactNode }) {
   const { s, act, canAdmin } = usePigeon();
   const [open, setOpen] = React.useState(false);
-  const tabs: Tab[] = ["accounts", ...(canAdmin ? (["overview"] as Tab[]) : [])]; // team activity is the Overview's history panel // Settings (incl. the team) opens from the account menu
+  const tabs: Tab[] = ["accounts", ...(canAdmin ? (["overview"] as Tab[]) : [])]; // Activity history is its own page, opened from the Overview (it highlights Overview) // Settings (incl. the team) opens from the account menu
   const go = (t: Tab) => { setTab(t); setOpen(false); };
 
   const nav = (
@@ -36,8 +36,8 @@ export function Shell({ tab, setTab, banner, children }: { tab: Tab; setTab: (t:
       {tabs.map((t) => {
         const I = ICONS[t];
         return (
-          <button key={t} onClick={() => go(t)} aria-current={tab === t ? "page" : undefined}
-            className={cn("flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left font-medium text-ink2 transition-colors hover:bg-hover", tab === t && "bg-line text-ink")}>
+          <button key={t} onClick={() => go(t)} aria-current={tab === t || (t === "overview" && tab === "activity") ? "page" : undefined}
+            className={cn("flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left font-medium text-ink2 transition-colors hover:bg-hover", (tab === t || (t === "overview" && tab === "activity")) && "bg-line text-ink")}>
             <I className="size-4" aria-hidden /> {LABEL[t]}
           </button>
         );

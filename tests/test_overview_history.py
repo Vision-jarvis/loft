@@ -18,27 +18,29 @@ def api_with_history():
     return api
 
 
-def test_activity_is_not_a_page_any_more(browser):
+def test_activity_is_not_in_the_sidebar(browser):
     page = open_ui(browser, api_with_history())
     nav = [t.strip() for t in page.locator("nav[aria-label='Pages'] button").all_inner_texts()]
     assert "Activity" not in nav and "Overview" in nav, nav
 
 
-def test_clock_button_opens_the_history(browser):
+def test_clock_button_opens_the_history_as_its_own_page(browser):
     page = open_ui(browser, api_with_history(), hash="overview")
     page.wait_for_selector("main h1:text-is('Overview')")
     btn = page.locator("button[aria-label='Activity history']")
     box, head = btn.bounding_box(), page.locator("main h1").bounding_box()
     assert box["x"] > head["x"] + 400, "top right of the page"
     btn.click()
-    panel = page.wait_for_selector("[role=dialog]:has-text('Activity history')")
-    page.wait_for_selector("[role=dialog] >> text=changed bea@x.io's role to admin")
-    assert "created the team Agency" in panel.inner_text()
-    page.keyboard.press("Escape")
-    page.wait_for_selector("[role=dialog]", state="detached")
-
-
-def test_old_activity_links_open_the_history(browser):
-    page = open_ui(browser, api_with_history(), hash="activity")
+    page.wait_for_selector("main h1:text-is('Activity history')")
+    assert page.locator("[role=dialog]").count() == 0, "a full page, not a side panel"
+    assert page.evaluate("location.hash") == "#activity"
+    page.wait_for_selector("main >> text=changed bea@x.io's role to admin")
+    assert "created the team Agency" in page.inner_text("main")
+    assert page.get_attribute("nav[aria-label='Pages'] button:has-text('Overview')", "aria-current") == "page"
+    page.click("main button:has-text('Overview')")
     page.wait_for_selector("main h1:text-is('Overview')")
-    page.wait_for_selector("[role=dialog]:has-text('Activity history')")
+
+
+def test_activity_links_open_the_page(browser):
+    page = open_ui(browser, api_with_history(), hash="activity")
+    page.wait_for_selector("main h1:text-is('Activity history')")

@@ -6,9 +6,8 @@ import { usePigeon } from "@/lib/store";
 import type { Overview as O } from "@/lib/types";
 import { Callout, Card, EmptyState, PageHead, Skeleton } from "../ui/bits";
 import { IconButton } from "../ui/button";
-import { Drawer } from "../ui/dialog";
-import { ActivityList } from "./activity";
-import { History, X } from "lucide-react";
+import { useNav } from "../shell";
+import { History } from "lucide-react";
 
 function Count({ value }: { value: number }) {
   const mv = useMotionValue(0); const text = useTransform(mv, (v) => Math.round(v).toString());
@@ -25,10 +24,7 @@ export function OverviewPage() {
   const { s, canAdmin, onPoll } = usePigeon();
   const [o, setO] = React.useState<O | null>(null); const [err, setErr] = React.useState("");
   const [today, setToday] = React.useState<Record<string, number> | null>(null);
-  const [history, setHistory] = React.useState(false);
-  React.useEffect(() => { // old #activity links open the history
-    if (window.location.hash === "#activity") { setHistory(true); window.history.replaceState(null, "", "#overview"); }
-  }, []);
+  const nav = useNav();
   // Loads now and again after each poll of the app's state, so the numbers stay current while the page is open.
   React.useEffect(() => {
     if (!canAdmin) return;
@@ -46,14 +42,7 @@ export function OverviewPage() {
   return (
     <>
       <PageHead title="Overview" sub="How the team is doing right now."
-        actions={<IconButton icon={History} label="Activity history" onClick={() => setHistory(true)} />} />
-      <Drawer open={history} onOpenChange={setHistory} label="Activity history">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-card px-6 py-4">
-          <div><h2 className="text-lg font-semibold tracking-tight">Activity history</h2><p className="text-sm text-mute">Everything that changed in this team, newest first.</p></div>
-          <IconButton icon={X} label="Close history" onClick={() => setHistory(false)} />
-        </div>
-        <div className="px-6 py-2"><ActivityList /></div>
-      </Drawer>
+        actions={<IconButton icon={History} label="Activity history" onClick={() => nav("activity")} />} />
       {today && (
         <div className="mb-6">
           <h2 className="mb-3 text-lg font-semibold">Today, across the team</h2>
