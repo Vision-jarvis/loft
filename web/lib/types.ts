@@ -25,7 +25,7 @@ export type PigeonState = {
 };
 export type Lead = { username: string; fit: number; status: string; subreddit?: string; reason: string; message?: string; error?: string };
 export type LoggingPreset = "standard" | "full" | "safety_only" | "minimal" | "custom";
-export type LoggingKey = "log_browse" | "log_dwell" | "log_upvote" | "log_join" | "log_proxy" | "log_fingerprint" | "log_session"
+export type LoggingKey = "log_browse" | "log_dwell" | "log_upvote" | "log_join" | "log_proxy" | "log_fingerprint"
   | "log_errors" | "log_governor" | "log_pause" | "log_ratelimit" | "log_warmup";
 /** The team's activity log settings. Wording and presets come from the server (pigeon/logging_sop.py). */
 export type LoggingConfig = { preset: LoggingPreset } & Record<LoggingKey, boolean>;

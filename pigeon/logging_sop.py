@@ -3,7 +3,7 @@
 This module is the only place the options, their wording and the presets live. The dashboard reads them from
 GET /teams/{tid}/pigeon/logging, so nothing is copied into the UI.
 
-No preset turns off the safety events (DM limits, Reddit rate limits, warm-up, errors, sessions): the history has to show
+No preset turns off the safety events (DM limits, Reddit rate limits, warm-up, errors): the history has to show
 when and why an account was held back.
 """
 from __future__ import annotations
@@ -19,7 +19,6 @@ GROUPS: list[tuple[str, list[tuple[str, str, str, str]]]] = [
         ("log_join", "action.join", "Joining subreddits", "When an account joins a subreddit."),
     ]),
     ("Browser and connection", [
-        ("log_session", "infra.session", "Browser opened and closed", "When an account's browser starts or stops, and on which computer."),
         ("log_proxy", "infra.proxy", "Proxy checks", "When the proxy is checked, with the address it connected from."),
         ("log_fingerprint", "infra.fingerprint", "Browser identity checks", "When the browser's identity (screen, system, graphics) is checked. Usually noisy."),
         ("log_errors", "infra.error", "Errors", "Pages that didn't load and steps that failed."),
@@ -34,7 +33,7 @@ GROUPS: list[tuple[str, list[tuple[str, str, str, str]]]] = [
 
 ACTION_CONFIG_MAP: dict[str, str] = {action: key for _, opts in GROUPS for key, action, _, _ in opts}
 ALL_KEYS = [key for _, opts in GROUPS for key, *_ in opts]
-SAFETY_KEYS = ("log_session", "log_errors", "log_governor", "log_ratelimit", "log_warmup")  # every preset keeps these on
+SAFETY_KEYS = ("log_errors", "log_governor", "log_ratelimit", "log_warmup")  # every preset keeps these on
 
 
 def _preset(name: str, off: tuple[str, ...] = ()) -> dict[str, Any]:

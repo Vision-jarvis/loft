@@ -86,3 +86,21 @@ def test_history_counts_are_for_everything_and_filters_ask_the_server(browser):
     assert "browsed r/saas" not in page.inner_text("main")
     dialog = page.inner_html("main")
     assert not re.search(r"(emerald|purple|blue)-\d|text-\[\d+px\]|bg-surface", dialog), "colour tokens and the type scale only"
+
+
+def test_one_entry_per_open_and_no_proxy_address(browser):
+    api = FakeApi(state())
+    api.routes[r"GET /audit/counts"] = {"all": 2, "actions": 0, "infra": 2, "safety": 0, "team": 0}
+    api.routes[r"GET /audit"] = [dict(at=1_700_000_000, email="o@x.io", action="infra.proxy", detail="proxy http://9.9.9.9:3128"),
+                                 dict(at=1_700_000_000, email="o@x.io", action="infra.proxy", detail="US home")]
+    page = open_ui(browser, api, hash="activity")
+    page.wait_for_selector("main >> text=checked the proxy US home")
+    assert "9.9.9.9" not in page.inner_text("main"), "an older entry that held the address doesn't show it"
+
+
+def test_the_engine_records_opening_once():
+    import inspect
+    import pigeon.engine as le
+    src = inspect.getsource(le)
+    assert '"infra.session"' not in src, "the server already records opened/closed; the engine doesn't add a second entry"
+    assert "info['proxy'].get('server'" not in src and 'info["proxy"].get("server"' not in src.split("infra.proxy")[1][:120]

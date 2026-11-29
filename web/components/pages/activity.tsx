@@ -70,7 +70,7 @@ export function describe(a: AuditRow, s: PigeonState): { who: string; what: stri
       case "action.read": return `read ${d}`;
       case "action.upvote": return `upvoted ${d}`;
       case "action.join": return `joined ${d ? (d.startsWith("r/") ? d : `r/${d}`) : "a subreddit"}`;
-      case "infra.proxy": return `checked the proxy${d ? `: ${d}` : ""}`;
+      case "infra.proxy": return d && !/\d+\.\d+\.\d+\.\d+|:\/\//.test(d) ? `checked the proxy ${d}` : "checked the proxy";  // older entries held the address: never show it
       case "infra.fingerprint": return `checked the browser identity${d ? `: ${d}` : ""}`;
       case "infra.session": return `browser ${d || "opened or closed"}`;
       case "infra.error": return `hit an error${d ? `: ${d}` : ""}`;

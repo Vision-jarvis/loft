@@ -486,10 +486,6 @@ def open_profile(client: Client, pid: int, *, headless: bool = False, home: Path
         expect: dict = {}
         opts = prepare_launch(info, local.data, headless, seed=str(pid), log=log, expect=expect)
         log(f"launching '{info['name']}'" + (f" via {info['proxy']['server']}" if info.get("proxy") else ""))
-        try:
-            client.post_audit(tid, "infra.session", pid, f"started on {client.device}")
-        except Exception:
-            pass
         err: Optional[BaseException] = None
         with Camoufox(**opts) as context:
             context.pigeon_info = info  # type: ignore[attr-defined]
@@ -500,7 +496,7 @@ def open_profile(client: Client, pid: int, *, headless: bool = False, home: Path
                     "WARNING identity mismatch: " + "; ".join(f"{r['signal']} is {r['actual']}, expected {r['expected']}" for r in bad))
                 try:
                     if info.get("proxy"):
-                        client.post_audit(tid, "infra.proxy", pid, f"proxy {info['proxy'].get('server', '')}")
+                        client.post_audit(tid, "infra.proxy", pid, info["proxy"].get("name") or "")  # the proxy's name, never its address
                     aud_status = "verified" if not bad else f"{len(bad)} warnings"
                     client.post_audit(tid, "infra.fingerprint", pid, f"canvas/os {aud_status}")
                 except Exception:
@@ -517,10 +513,6 @@ def open_profile(client: Client, pid: int, *, headless: bool = False, home: Path
                 except Exception:
                     pass
         stop.set()
-        try:
-            client.post_audit(tid, "infra.session", pid, "stopped")
-        except Exception:
-            pass
 
         blob = pack(local.data)
         try:

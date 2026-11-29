@@ -183,9 +183,9 @@ def test_server_is_the_one_place_presets_and_labels_live(tmp_path):
 
 
 def test_no_preset_hides_safety_events_and_old_stealth_becomes_minimal():
-    safety = [k for k in ("log_governor", "log_ratelimit", "log_warmup", "log_errors", "log_session")]
+    safety = [k for k in ("log_governor", "log_ratelimit", "log_warmup", "log_errors")]
     for name, values in LOGGING_PRESETS.items():
-        assert all(values[k] for k in safety), f"{name} must keep DM limits, rate limits, warm-up, errors and sessions"
+        assert all(values[k] for k in safety), f"{name} must keep DM limits, rate limits, warm-up and errors"
     from pigeon.logging_sop import normalize_logging_config
     assert normalize_logging_config({"preset": "stealth"})["preset"] == "minimal"
 
