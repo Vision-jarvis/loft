@@ -460,11 +460,16 @@ def make_app() -> FastAPI:
     def delete(pid: int):
         return client().delete_profile(pid)
 
+    OPEN_ON = {"reddit_login": "https://www.reddit.com/login"}  # pages a launch may open on instead of the start page
+
     @app.post("/api/profiles/{pid}/run")
-    def run(pid: int):
+    def run(pid: int, body: Optional[dict] = None):
         if not browser_installed():
             raise HTTPException(400, "the browser isn't installed yet: use Install browser")
-        jobs.start(f"run-{pid}", ["run", str(pid)])
+        page = (body or {}).get("open")
+        if page is not None and page not in OPEN_ON:
+            raise HTTPException(400, "unknown page to open")
+        jobs.start(f"run-{pid}", ["run", str(pid)] + (["--url", OPEN_ON[page]] if page else []))
         return {"ok": True}
 
     @app.post("/api/profiles/{pid}/stop")

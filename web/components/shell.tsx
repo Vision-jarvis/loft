@@ -7,15 +7,14 @@ import { cn } from "@/lib/utils";
 import { Avatar } from "./ui/bits";
 import { IconButton } from "./ui/button";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/dropdown";
-import { Select } from "./ui/field";
 import { glow } from "./ui/glow";
+import { TeamSwitcher } from "./team-switcher";
 
 export type Tab = "accounts" | "overview" | "activity" | "settings";
 /** Go to another page from anywhere (e.g. the Share dialog's "Invite someone"). */
 export const NavCtx = React.createContext<(t: Tab, section?: string) => void>(() => {});
 export const useNav = () => React.useContext(NavCtx);
 const ICONS = { accounts: UserRound, overview: LayoutDashboard, activity: LayoutDashboard, settings: Settings };
-const ROLE: Record<string, string> = { owner: "Owner", admin: "Admin", member: "Member" };
 const LABEL: Record<Tab, string> = { accounts: "Accounts", overview: "Overview", activity: "Activity history", settings: "Settings" };
 
 const Brand = () => (
@@ -44,11 +43,7 @@ export function Shell({ tab, setTab, banner, children }: { tab: Tab; setTab: (t:
       })}
     </nav>
   );
-  const teamPick = s.me && s.me.teams.length > 0 && (
-    <Select aria-label="Team" value={s.team} onChange={(e) => act(() => api("POST", "/team/" + e.target.value))}>
-      {s.me.teams.map((t) => <option key={t.id} value={t.id}>{t.name} · {ROLE[t.role] ?? t.role}</option>)}
-    </Select>
-  );
+  const teamPick = s.me && s.me.teams.length > 0 && <TeamSwitcher />;
   const signOut = () => act(() => api("POST", "/logout"));
   // The account button at the bottom of the sidebar opens a small menu: Settings, Sign out.
   const who = (

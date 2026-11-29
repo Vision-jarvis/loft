@@ -111,7 +111,7 @@ def test_reddit_status_is_a_tick_or_a_cross(browser):
     assert page.locator("[data-account='Alpha'] [data-reddit='connected'] [data-icon='tick']").count() == 1
     assert page.locator("[data-account='Beta'] [data-reddit='disconnected'] [data-icon='cross']").count() == 1
     assert page.inner_text("[data-account='Alpha'] [data-reddit]").strip() == "u/alice"
-    assert page.inner_text("[data-account='Beta'] [data-reddit]").strip() == "Not connected"  # the column header says Reddit
+    assert page.inner_text("[data-account='Beta'] [data-reddit]").strip() == "Connect Reddit"  # the column header says Reddit
 
 
 @needs_ui
@@ -125,3 +125,39 @@ def test_overview_has_no_running_now_or_recent_activity(browser):
     heads = [h.strip() for h in page.locator("main h2, main h3").all_inner_texts()]
     assert "Running now" not in heads and "Recent activity" not in heads, f"those two sections were removed on request: {heads}"
     assert "a@x.io" not in page.inner_text("main"), "no activity rows either"
+
+
+@needs_ui
+def test_connect_reddit_opens_the_sign_in(browser):
+    api = FakeApi(state(profiles=[profile(1, "Beta", version=1, reddit={"signed_in": False, "user": None}),
+                                  profile(2, "Open", version=1, running_here=True, reddit={"signed_in": False, "user": None})]))
+    page = open_ui(browser, api)
+    page.click("[data-account='Beta'] button[data-reddit]:has-text('Connect Reddit')")
+    page.wait_for_timeout(300)
+    assert api.called("POST", "/profiles/1/run") == [{"open": "reddit_login"}]
+    assert page.inner_text("[data-account='Open'] button[data-reddit]").strip() == "Sign in to Reddit"
+    page.click("[data-account='Open'] button[data-reddit]")
+    page.wait_for_selector("text=Sign in to Reddit in the open browser window")
+    assert api.called("POST", "/profiles/2/run") == [], "already open: no second launch"
+
+
+@needs_ui
+def test_no_cookie_import_export_in_the_menu(browser):
+    page = open_ui(browser, FakeApi(state(profiles=[profile(1, "Alpha")])))
+    page.click("button[aria-label='More for Alpha']")
+    page.wait_for_selector("[role=menuitem]")
+    assert page.locator("[role=menuitem]:has-text('cookies')").count() == 0
+
+
+def test_run_can_open_on_reddit_login_only(app, monkeypatch):
+    import pigeon.desktop as ld
+    started = []
+    monkeypatch.setattr(ld, "browser_installed", lambda: True)
+    t = app
+    pid = t.post("/api/profiles", json={"name": "A"}).json()["id"]
+    monkeypatch.setattr(ld.Jobs, "start", lambda self, key, args: started.append(args))
+    assert t.post(f"/api/profiles/{pid}/run", json={"open": "reddit_login"}).json() == {"ok": True}
+    assert started[-1] == ["run", str(pid), "--url", "https://www.reddit.com/login"]
+    assert t.post(f"/api/profiles/{pid}/run", json={"open": "https://evil.example"}).status_code == 400
+    t.post(f"/api/profiles/{pid}/run")
+    assert started[-1] == ["run", str(pid)], "a plain Open browser still opens the start page"

@@ -599,7 +599,7 @@ def open_data(client: Client, pid: int, *, home: Path = PROFILES, log: Callable[
 
 def run_profile(client: Client, pid: int, *, headless: bool = False,
                 session: Optional[Callable] = None, log: Callable[[str], None] = print,
-                home: Path = PROFILES) -> dict:
+                home: Path = PROFILES, url: Optional[str] = None) -> dict:
     """Interactive run: open the start URL and wait until the window closes, a stop is requested
     (stop file or Ctrl+C / SIGTERM), or `session(context)` returns. All three paths sync."""
     result: dict = {}
@@ -611,6 +611,8 @@ def run_profile(client: Client, pid: int, *, headless: bool = False,
         with open_profile(client, pid, headless=headless, home=home, log=log, result=result) as context:
             should_stop = lambda: stop.is_set() or stop_file.exists()
             context.pigeon_stop = should_stop  # type: ignore[attr-defined]  sessions can watch for Ctrl+C / `pigeon stop` too
+            if url:  # this time only (e.g. Connect Reddit opens the sign-in page); the saved start page is unchanged
+                context.pigeon_info = {**context.pigeon_info, "start_url": url}  # type: ignore[attr-defined]
             if session:
                 session(context)
             else:

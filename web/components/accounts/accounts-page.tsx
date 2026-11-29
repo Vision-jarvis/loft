@@ -15,7 +15,7 @@ import { Button, IconButton } from "../ui/button";
 import { PigeonDrawer } from "../pigeon/drawer";
 import { useNav } from "../shell";
 import { AccountRow, COLS, accountStatus } from "./account-row";
-import { AddAccount, Cookies, EditAccount, ShareAccount } from "./dialogs";
+import { AddAccount, EditAccount, ShareAccount } from "./dialogs";
 
 function Steps({ has, opened, piged }: { has: boolean; opened: boolean; piged: boolean }) {
   const step = (n: number, done: boolean, title: string, text: string) => (
@@ -56,7 +56,7 @@ export function AccountsPage() {
   const ps = s.profiles ?? [];
   const [q, setQ] = React.useState("");
   const [dlg, setDlg] = React.useState<null | "add" | "many">(null);
-  const [edit, setEdit] = React.useState<Profile | null>(null); const [share, setShare] = React.useState<Profile | null>(null); const [cookies, setCookies] = React.useState<Profile | null>(null);
+  const [edit, setEdit] = React.useState<Profile | null>(null); const [share, setShare] = React.useState<Profile | null>(null);
   const [pg, setPg] = React.useState<number | null>(null);
   const [modes, setModes] = React.useState<Record<number, string>>({});
   const [off, setOff] = React.useState(true);
@@ -167,7 +167,7 @@ export function AccountsPage() {
               {sorted.map((p) => (
                 <AccountRow key={p.id} p={p} mode={modes[p.id] ?? "find"} setMode={(m) => setModes({ ...modes, [p.id]: m })} hasRunners={!!s.runners?.length} canAdmin={canAdmin}
                   selected={sel.has(p.id)} onSelect={() => toggle(p.id)} onTag={setTag}
-                  onPigeon={() => setPg(p.id)} onEdit={() => setEdit(p)} onShare={() => setShare(p)} onCookies={() => setCookies(p)} />
+                  onPigeon={() => setPg(p.id)} onEdit={() => setEdit(p)} onShare={() => setShare(p)} />
               ))}
             </AnimatePresence>
             {!shown.length && <EmptyState compact title={q ? `No accounts match “${q}”` : "No accounts match these filters"}
@@ -180,7 +180,6 @@ export function AccountsPage() {
       <AddAccount open={dlg === "add"} onClose={() => setDlg(null)} />
       <EditAccount p={edit} onClose={() => setEdit(null)} />
       <ShareAccount p={share} onClose={() => setShare(null)} onInvite={() => nav("settings", "members")} />
-      <Cookies p={cookies} onClose={() => setCookies(null)} />
       <PigeonDrawer id={pg} onClose={() => setPg(null)} />
     </>
   );

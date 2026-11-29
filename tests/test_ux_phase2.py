@@ -187,12 +187,12 @@ def test_phase2_walkthrough(sb, browser):
 
     # ---- P2-6 activity in sentences, overview without jargon
     page.click("nav button:has-text('Overview')")
-    page.click("button[aria-label='Activity history']")  # activity is the Overview's history panel now
+    page.click("button[aria-label='Activity history']")  # the Activity history page
     page.wait_for_selector("text=created the account Alpha")
-    body = page.inner_text("[role=dialog]")
+    body = page.inner_text("main")
     assert "removed bea@x.io from the team" in body or "removed a former member from the team" in body
     assert "profile.created" not in body and "member.role" not in body and "user " not in body
-    page.keyboard.press("Escape")
+    page.click("main button:has-text('Overview')")
     page.wait_for_selector("text=Stored data")
     body = page.inner_text("main")
     assert "Key epoch" not in body and "snapshots" not in body

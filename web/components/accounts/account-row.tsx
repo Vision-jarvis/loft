@@ -2,6 +2,7 @@
 import { Check, CircleHelp, Globe, MoreHorizontal, Pencil, Play, Plus, Square, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import * as React from "react";
+import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { usePigeon } from "@/lib/store";
 import type { Job, Profile } from "@/lib/types";
@@ -93,8 +94,8 @@ function ProxyDialog({ p, onClose }: { p: Profile; onClose: () => void }) {
   );
 }
 
-export function AccountRow({ p, mode, setMode, onPigeon, onEdit, onShare, onCookies, hasRunners, canAdmin, selected, onSelect, onTag }: {
-  p: Profile; mode: string; setMode: (m: string) => void; onPigeon: () => void; onEdit: () => void; onShare: () => void; onCookies: () => void;
+export function AccountRow({ p, mode, setMode, onPigeon, onEdit, onShare, hasRunners, canAdmin, selected, onSelect, onTag }: {
+  p: Profile; mode: string; setMode: (m: string) => void; onPigeon: () => void; onEdit: () => void; onShare: () => void;
   hasRunners: boolean; canAdmin: boolean; selected?: boolean; onSelect?: () => void; onTag?: (t: string) => void;
 }) {
   const { s, act } = usePigeon(); const confirm = useConfirm();
@@ -164,6 +165,16 @@ export function AccountRow({ p, mode, setMode, onPigeon, onEdit, onShare, onCook
       </div>
       {/* reddit */}
       <div role="cell" className="mt-2 inline-flex md:mt-0">
+        {r.state === "disconnected" && !p.running ? (
+          <button type="button" data-reddit="disconnected" disabled={!!pending}
+            title={p.running_here ? "Sign in to Reddit in the open browser window" : "Open this account's browser on Reddit's sign-in page"}
+            onClick={() => p.running_here ? toast("Sign in to Reddit in the open browser window. It shows as connected once you close it.")
+              : go("open", () => api("POST", `/profiles/${p.id}/run`, { open: "reddit_login" }))}
+            className="inline-flex h-6 max-w-full items-center gap-1 truncate rounded-full border border-bad/30 bg-bad-bg px-2 text-xs font-medium text-bad transition-colors hover:border-bad/60 disabled:opacity-60">
+            <span data-icon="cross" className="grid shrink-0 place-items-center" aria-hidden><X className="size-3.5" /></span>
+            <span className="truncate">{pending === "open" ? "Opening…" : p.running_here ? "Sign in to Reddit" : "Connect Reddit"}</span>
+          </button>
+        ) : (
         <span data-reddit={r.state} title={r.title}
           className={cn("inline-flex h-6 max-w-full items-center gap-1 truncate rounded-full px-2 text-xs font-medium",
             r.state === "connected" ? "bg-ok-bg text-ok" : r.state === "disconnected" ? "bg-bad-bg text-bad" : "border border-line text-mute")}>
@@ -172,6 +183,7 @@ export function AccountRow({ p, mode, setMode, onPigeon, onEdit, onShare, onCook
           </span>
           <span className="truncate">{r.state === "disconnected" ? <><span className="md:hidden">Reddit </span>{"Not connected"}</> : r.text}</span>
         </span>
+        )}
       </div>
       {/* proxy */}
       <div role="cell" className="ml-2 mt-2 inline-flex md:ml-0 md:mt-0">
@@ -206,7 +218,6 @@ export function AccountRow({ p, mode, setMode, onPigeon, onEdit, onShare, onCook
           <MenuTrigger asChild><IconButton icon={MoreHorizontal} size="sm" label={`More for ${p.name}`} /></MenuTrigger>
           <MenuContent>
             {p.access === "edit" && <><MenuItem onSelect={onEdit}>Edit</MenuItem><MenuItem onSelect={onShare}>Share</MenuItem></>}
-            <MenuItem disabled={busy} onSelect={onCookies}>Import or export cookies</MenuItem>
             {hasRunners && <MenuItem disabled={busy} onSelect={cloud}>Run on a cloud runner</MenuItem>}
             {p.running && canAdmin && !p.running_here && (
               <><MenuSeparator /><MenuItem danger onSelect={unlock}>Force unlock</MenuItem></>

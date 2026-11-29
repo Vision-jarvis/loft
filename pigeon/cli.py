@@ -179,6 +179,7 @@ def build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="launch a profile; syncs back when you close it")
     run.add_argument("id", type=int)
     run.add_argument("--headless", action="store_true")
+    run.add_argument("--url", default=None, help="open this page instead of the profile's start page")
     ex = sub.add_parser("exec", help="run a Python automation script against a profile (gets `context`)")
     ex.add_argument("id", type=int)
     ex.add_argument("script")
@@ -399,7 +400,7 @@ def main(argv=None) -> None:
         _print_profiles([c.patch_profile(args.id, **fields)])
     elif args.cmd == "run":
         from .engine import run_profile
-        run_profile(c, args.id, headless=args.headless or env("HEADLESS") == "1")  # env: for servers and tests
+        run_profile(c, args.id, headless=args.headless or env("HEADLESS") == "1", url=args.url)  # env: for servers and tests
     elif args.cmd == "exec":
         from .engine import open_profile
         with open_profile(c, args.id, headless=args.headless) as context:

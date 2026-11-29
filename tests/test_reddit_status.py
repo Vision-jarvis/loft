@@ -82,12 +82,12 @@ def test_rows_show_reddit_status(browser):
     page = open_ui(browser, FakeApi(state(profiles=ps)))
     row = lambda n: page.inner_text(f"[data-account='{n}'] [data-reddit]")
     assert row("Alpha") == "u/alice"  # with a tick (see test_account_row.py)
-    assert row("Beta") == "Not connected"  # with a cross, under the Reddit column
-    assert row("Gamma") == "Not connected", "a never-opened account isn't signed in yet"
+    assert row("Beta") == "Connect Reddit"  # a cross, under the Reddit column: a button that opens the sign-in
+    assert row("Gamma") == "Connect Reddit", "a never-opened account isn't signed in yet"
     assert row("Delta") == "u/dora", "known from the agent even if this computer has no copy"
     assert page.get_attribute("[data-account='Alpha'] [data-reddit]", "data-reddit") == "connected"
     assert page.get_attribute("[data-account='Beta'] [data-reddit]", "data-reddit") == "disconnected"
-    assert "Open the browser and sign in to Reddit" in (page.get_attribute("[data-account='Beta'] [data-reddit]", "title") or "")
+    assert "Reddit's sign-in page" in (page.get_attribute("[data-account='Beta'] [data-reddit]", "title") or "")
 
 
 @needs_ui

@@ -192,24 +192,3 @@ export function ShareAccount({ p, onClose, onInvite }: { p: Profile | null; onCl
     </Modal>
   );
 }
-
-export function Cookies({ p, onClose }: { p: Profile | null; onClose: () => void }) {
-  const { act } = usePigeon();
-  const [text, setText] = React.useState(""); const [busy, setBusy] = React.useState(false);
-  if (!p) return null;
-  const imp = async () => { setBusy(true); const ok = await act(async () => { const r = await api<{ cookies: number }>("POST", `/profiles/${p.id}/cookies`, { text }); toast.success(`Imported ${r.cookies} cookies`); }); setBusy(false); if (ok) { setText(""); onClose(); } };
-  const exp = () => act(async () => {
-    const c = await api("GET", `/profiles/${p.id}/cookies`);
-    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(c, null, 2)], { type: "application/json" })); a.download = `cookies-${p.id}.json`; a.click();
-  });
-  return (
-    <Modal open onOpenChange={(o) => !o && onClose()} title={`Cookies for ${p.name}`} description="Paste JSON (Cookie-Editor, EditThisCookie, Playwright) or a Netscape cookies.txt, or choose a file. Expiry dates more than 399 days out are shortened, as browsers do.">
-      <input type="file" aria-label="Choose a cookies file" accept=".json,.txt" onChange={(e) => e.target.files?.[0]?.text().then(setText)} className="mb-3 block w-full text-sm text-mute file:mr-3 file:rounded-md file:border file:border-line2 file:bg-card file:px-3 file:py-1.5 file:text-ink" />
-      <Textarea mono value={text} onChange={(e) => setText(e.target.value)} className="min-h-40" placeholder="Cookies" />
-      <div className="mt-4 flex items-center gap-2">
-        <Button onClick={exp}>Export as JSON</Button><span className="flex-1" />
-        <Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} disabled={!text.trim()} onClick={imp}>{busy ? "Opening account…" : "Import"}</Button>
-      </div>
-    </Modal>
-  );
-}
