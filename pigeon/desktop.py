@@ -690,6 +690,11 @@ def make_app() -> FastAPI:
         c = client()
         return c.audit(team(c), 200, category=category, profile_id=profile_id)
 
+    @app.get("/api/audit/counts")
+    def audit_counts():
+        c = client()
+        return c.audit_counts(team(c))
+
     @app.post("/api/audit")
     def post_audit_route(body: dict):
         c = client()

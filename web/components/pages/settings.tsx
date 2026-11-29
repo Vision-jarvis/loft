@@ -6,11 +6,11 @@ import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { usePigeon } from "@/lib/store";
 import { getTheme, setTheme, type Theme } from "@/lib/theme";
-import type { LoggingConfig, LoggingPreset } from "@/lib/types";
-import { Callout } from "../ui/bits";
+import type { LoggingConfig, LoggingKey, LoggingPreset } from "@/lib/types";
+import { Callout, SkeletonRows } from "../ui/bits";
 import { Button, IconButton } from "../ui/button";
 import { Switch } from "../ui/checkbox";
-import { Input } from "../ui/field";
+import { Input, Select } from "../ui/field";
 import { SettingsGroup, SettingsNav, SettingsNavItem, SettingsNavSeparator, SettingsPane, SettingsPanel, SettingsRow, SettingsSegmented } from "../ui/settings-panel";
 import { Automation, InPane, Invites, Members, OtherTeams, Runners, Templates } from "./team";
 
@@ -20,7 +20,7 @@ type Def = { id: SectionId; label: string; group: string; icon: typeof UserRound
 const SECTIONS: Def[] = [
   { id: "profile", label: "Personal", group: "you", icon: UserRound, description: "Who you're signed in as, on this computer." },
   { id: "appearance", label: "Appearance", group: "you", icon: Palette, description: "Saved on this computer." },
-  { id: "logging", label: "Logging SOP", group: "team", icon: ShieldCheck, description: "Agency compliance: customize what activity types this team's accounts log." },
+  { id: "logging", label: "Activity log", group: "team", icon: ShieldCheck, description: "Choose what the team's accounts record in the activity history." },
   { id: "members", label: "Members", group: "team", icon: Users, description: "Who's in this team and what they can do." },
   { id: "templates", label: "Templates", group: "team", icon: LayoutTemplate, description: "Starting settings for new accounts. Stored encrypted." },
   { id: "runners", label: "Cloud runners", group: "team", icon: Cloud, description: "Servers that run accounts for you, viewable from any browser or phone." },
@@ -103,164 +103,70 @@ function Appearance() {
   );
 }
 
-const DEFAULT_LOGGING: LoggingConfig = {
-  preset: "standard",
-  log_browse: true,
-  log_dwell: true,
-  log_upvote: true,
-  log_join: true,
-  log_proxy: true,
-  log_fingerprint: false,
-  log_session: true,
-  log_errors: true,
-  log_governor: true,
-  log_pause: false,
-  log_ratelimit: true,
-  log_warmup: true,
+type LoggingOptions = {
+  config: LoggingConfig;
+  presets: { id: LoggingPreset; label: string; values: LoggingConfig }[];
+  groups: { title: string; options: { key: LoggingKey; label: string; description: string }[] }[];
 };
 
-const PRESET_MAP: Record<LoggingPreset, Partial<LoggingConfig>> = {
-  full: {
-    preset: "full",
-    log_browse: true, log_dwell: true, log_upvote: true, log_join: true,
-    log_proxy: true, log_fingerprint: true, log_session: true, log_errors: true,
-    log_governor: true, log_pause: true, log_ratelimit: true, log_warmup: true,
-  },
-  standard: {
-    preset: "standard",
-    log_browse: true, log_dwell: true, log_upvote: true, log_join: true,
-    log_proxy: true, log_fingerprint: false, log_session: true, log_errors: true,
-    log_governor: true, log_pause: false, log_ratelimit: true, log_warmup: true,
-  },
-  safety_only: {
-    preset: "safety_only",
-    log_browse: false, log_dwell: false, log_upvote: false, log_join: false,
-    log_proxy: true, log_fingerprint: false, log_session: true, log_errors: true,
-    log_governor: true, log_pause: true, log_ratelimit: true, log_warmup: true,
-  },
-  stealth: {
-    preset: "stealth",
-    log_browse: false, log_dwell: false, log_upvote: false, log_join: false,
-    log_proxy: false, log_fingerprint: false, log_session: true, log_errors: true,
-    log_governor: false, log_pause: false, log_ratelimit: true, log_warmup: false,
-  },
-  custom: { preset: "custom" },
-};
-
-function LoggingSopPane() {
+/** What the team's accounts write to the activity history. The options, wording and presets all come from the server. */
+function ActivityLogPane() {
   const { canAdmin } = usePigeon();
-  const [cfg, setCfg] = React.useState<LoggingConfig>(DEFAULT_LOGGING);
-  const [loading, setLoading] = React.useState(true);
+  const [opts, setOpts] = React.useState<LoggingOptions | null>(null);
+  const [cfg, setCfg] = React.useState<LoggingConfig | null>(null);
+  const [loadErr, setLoadErr] = React.useState("");
   const [saving, setSaving] = React.useState(false);
-  const [err, setErr] = React.useState("");
 
-  React.useEffect(() => {
-    api<{ config: LoggingConfig }>("GET", "/logging")
-      .then((r) => { if (r?.config) setCfg(r.config); })
-      .catch((e) => setErr((e as Error).message))
-      .finally(() => setLoading(false));
+  const load = React.useCallback(() => {
+    setLoadErr("");
+    api<LoggingOptions>("GET", "/logging").then((r) => { setOpts(r); setCfg(r.config); }).catch((e) => setLoadErr((e as Error).message));
   }, []);
+  React.useEffect(load, [load]);
 
-  const changePreset = (preset: LoggingPreset) => {
-    if (preset === "custom") {
-      setCfg((prev) => ({ ...prev, preset: "custom" }));
-    } else {
-      setCfg((prev) => ({ ...prev, ...PRESET_MAP[preset], preset }));
-    }
-  };
+  if (loadErr) return <Callout tone="bad" action={<Button size="sm" onClick={load}>Try again</Button>}>Couldn&apos;t load the activity log settings. {loadErr}</Callout>;
+  if (!opts || !cfg) return <SkeletonRows n={4} />;
 
-  const toggle = (key: keyof LoggingConfig) => {
-    setCfg((prev) => ({ ...prev, [key]: !prev[key], preset: "custom" }));
-  };
+  const saved = opts.config;
+  const dirty = (Object.keys(cfg) as (keyof LoggingConfig)[]).some((k) => cfg[k] !== saved[k]);
+  // A preset is "picked" when every option matches it; anything else is a custom mix.
+  const matching = opts.presets.find((p) => opts.groups.every((g) => g.options.every((o) => p.values[o.key] === cfg[o.key])));
+  const preset = matching?.id ?? "custom";
 
   const save = async () => {
     setSaving(true);
-    setErr("");
     try {
-      const r = await api<{ ok: boolean; config: LoggingConfig }>("PUT", "/logging", { config: cfg });
-      if (r?.config) setCfg(r.config);
-      toast.success("Agency logging SOP saved for the team");
+      const r = await api<{ config: LoggingConfig }>("PUT", "/logging", { config: { ...cfg, preset } });
+      setOpts({ ...opts, config: r.config }); setCfg(r.config);
+      toast.success("Activity log settings saved for the team");
     } catch (e) {
-      setErr((e as Error).message);
-      toast.error((e as Error).message);
-    } finally {
-      setSaving(false);
-    }
+      toast.error(`Couldn't save: ${(e as Error).message}`);
+    } finally { setSaving(false); }
   };
-
-  if (loading) return <Callout>Loading team logging policy…</Callout>;
 
   return (
     <>
-      {err && <Callout tone="bad">{err}</Callout>}
-      <SettingsGroup title="Agency Standard Operating Procedure (SOP)">
-        <SettingsRow stacked label="Preset Policy" description="Choose a standard agency configuration or customize individual activity categories below.">
+      <SettingsGroup title="What goes in the activity history" description="Applies to every account on this team. Daily limits, Reddit rate limits, warm-up and errors are always recorded.">
+        <SettingsRow stacked label="Preset" description="Start from a preset, then turn single items on or off below.">
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              disabled={!canAdmin || saving}
-              value={cfg.preset}
-              onChange={(e) => changePreset(e.target.value as LoggingPreset)}
-              className="rounded-md border border-line bg-card px-3 py-1.5 text-sm font-medium focus:border-ink focus:outline-none"
-            >
-              <option value="standard">Standard Agency SOP (Recommended)</option>
-              <option value="full">Full Audit (Record All Micro-Events)</option>
-              <option value="safety_only">Safety &amp; Compliance Only</option>
-              <option value="stealth">Stealth / Minimal Audit</option>
-              <option value="custom">Custom Policy</option>
-            </select>
-            {canAdmin && (
-              <Button variant="primary" loading={saving} onClick={save}>
-                Save SOP
-              </Button>
-            )}
+            <Select id="log_preset" density="sm" className="w-auto min-w-56" disabled={!canAdmin || saving} value={preset}
+              onChange={(e) => { const p = opts.presets.find((x) => x.id === e.target.value); if (p) setCfg({ ...p.values }); }}>
+              {opts.presets.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+              {preset === "custom" && <option value="custom">Custom</option>}
+            </Select>
+            {canAdmin && <Button size="sm" variant="primary" loading={saving} disabled={!dirty} onClick={save}>Save</Button>}
+            {canAdmin && dirty && !saving && <Button size="sm" variant="ghost" onClick={() => setCfg(saved)}>Discard</Button>}
           </div>
         </SettingsRow>
       </SettingsGroup>
-
-      <SettingsGroup title="Action Types">
-        <SettingsRow label="Subreddit Browsing" description="Log when browser sessions browse subreddit feeds and scan post listings.">
-          <Switch disabled={!canAdmin} checked={cfg.log_browse} onChange={() => toggle("log_browse")} />
-        </SettingsRow>
-        <SettingsRow label="Post Reading & Dwell Time" description="Log when posts are read in depth along with actual human reading dwell seconds.">
-          <Switch disabled={!canAdmin} checked={cfg.log_dwell} onChange={() => toggle("log_dwell")} />
-        </SettingsRow>
-        <SettingsRow label="Post & Comment Upvotes" description="Log every post and comment upvote action.">
-          <Switch disabled={!canAdmin} checked={cfg.log_upvote} onChange={() => toggle("log_upvote")} />
-        </SettingsRow>
-        <SettingsRow label="Subreddit Joins" description="Log community joins and subscription updates.">
-          <Switch disabled={!canAdmin} checked={cfg.log_join} onChange={() => toggle("log_join")} />
-        </SettingsRow>
-      </SettingsGroup>
-
-      <SettingsGroup title="Session & Infrastructure">
-        <SettingsRow label="Proxy Exit IP Checks" description="Log residential proxy IP checks, geolocation audits and IP rotations.">
-          <Switch disabled={!canAdmin} checked={cfg.log_proxy} onChange={() => toggle("log_proxy")} />
-        </SettingsRow>
-        <SettingsRow label="Fingerprint Audits" description="Log canvas noise consistency, WebGL parameters and OS profile verification.">
-          <Switch disabled={!canAdmin} checked={cfg.log_fingerprint} onChange={() => toggle("log_fingerprint")} />
-        </SettingsRow>
-        <SettingsRow label="Session Start / Stop" description="Log when account profiles are launched, synced and stopped on devices.">
-          <Switch disabled={!canAdmin} checked={cfg.log_session} onChange={() => toggle("log_session")} />
-        </SettingsRow>
-        <SettingsRow label="Device & Navigation Errors" description="Log page navigation crashes, DOM element timeouts and bridge errors.">
-          <Switch disabled={!canAdmin} checked={cfg.log_errors} onChange={() => toggle("log_errors")} />
-        </SettingsRow>
-      </SettingsGroup>
-
-      <SettingsGroup title="Safety & Compliance">
-        <SettingsRow label="Governor Quota Limits" description="Log daily DM ceiling hits and active hours boundary holds.">
-          <Switch disabled={!canAdmin} checked={cfg.log_governor} onChange={() => toggle("log_governor")} />
-        </SettingsRow>
-        <SettingsRow label="Cooldown & Pacing Pauses" description="Log jittered micro-pauses between messages and human cooldown delays.">
-          <Switch disabled={!canAdmin} checked={cfg.log_pause} onChange={() => toggle("log_pause")} />
-        </SettingsRow>
-        <SettingsRow label="Rate Limit & Captcha Alerts" description="Log Reddit rate limit warnings, captcha pushbacks and automated 6h/24h holds.">
-          <Switch disabled={!canAdmin} checked={cfg.log_ratelimit} onChange={() => toggle("log_ratelimit")} />
-        </SettingsRow>
-        <SettingsRow label="Warm-up Milestones" description="Log account warm-up ramp progression, karma checks and daily quota increases.">
-          <Switch disabled={!canAdmin} checked={cfg.log_warmup} onChange={() => toggle("log_warmup")} />
-        </SettingsRow>
-      </SettingsGroup>
+      {opts.groups.map((g) => (
+        <SettingsGroup key={g.title} title={g.title}>
+          {g.options.map((o) => (
+            <SettingsRow key={o.key} label={o.label} description={o.description}>
+              <Switch aria-label={o.label} disabled={!canAdmin || saving} checked={cfg[o.key]} onChange={() => setCfg({ ...cfg, [o.key]: !cfg[o.key] })} />
+            </SettingsRow>
+          ))}
+        </SettingsGroup>
+      ))}
     </>
   );
 }
@@ -276,7 +182,7 @@ export function SettingsDialog({ section, onSection, onClose }: { section: Secti
   const shown = SECTIONS.filter((x) => !x.admin || canAdmin);
   const cur = shown.some((x) => x.id === section) ? (section as SectionId) : "profile";
   const body: Record<SectionId, React.ReactNode> = {
-    profile: <Profile />, appearance: <Appearance />, logging: <LoggingSopPane />, members: <MembersPane />,
+    profile: <Profile />, appearance: <Appearance />, logging: <ActivityLogPane />, members: <MembersPane />,
     templates: <Templates />, runners: <Runners />, automation: <Automation />, teams: <OtherTeams />,
   };
   return (

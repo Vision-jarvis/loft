@@ -88,15 +88,19 @@ class State:
         self.save()
 
     def record_activity(self, action: str, detail: str = "", central: Any = None) -> bool:
-        cfg = self.settings.get("logging_config") or DEFAULT_LOGGING_CONFIG
-        if not should_log_action(cfg, action):
-            return False
-        self.log("info", f"[{action}] {detail}")
+        """Note an activity. On a team the team's setting (applied by the server) decides what's kept; offline, this
+        account's own logging_config does."""
         if central and hasattr(central, "log_activity"):
             try:
-                central.log_activity(action, detail)
+                kept = bool(central.log_activity(action, detail))
             except Exception:
-                pass
+                kept = should_log_action(self.settings.get("logging_config") or DEFAULT_LOGGING_CONFIG, action)
+            if kept:
+                self.log("info", f"[{action}] {detail}")
+            return kept
+        if not should_log_action(self.settings.get("logging_config") or DEFAULT_LOGGING_CONFIG, action):
+            return False
+        self.log("info", f"[{action}] {detail}")
         return True
 
     def bump(self, k: str, n: int = 1) -> None:

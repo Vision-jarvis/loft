@@ -1,24 +1,8 @@
 import { contactedAfterClear, migrateSettings, unsentLeadKeys } from './safety';
 import type {
   AgentState, Daily, Lead, LogLine, Opportunity, PostIdea, Product, Settings, Subreddit, Template,
-  WarmupDaily, WarmupItem, WarmupState, LoggingConfig,
+  WarmupDaily, WarmupItem, WarmupState,
 } from './types';
-
-export const DEFAULT_LOGGING_CONFIG: LoggingConfig = {
-  preset: 'standard',
-  logBrowse: true,
-  logDwell: true,
-  logUpvote: true,
-  logJoin: true,
-  logProxy: true,
-  logFingerprint: false,
-  logSession: true,
-  logErrors: true,
-  logGovernor: true,
-  logPause: false,
-  logRatelimit: true,
-  logWarmup: true,
-};
 
 export const DEFAULT_TEMPLATE: Template = {
   id: 'default',
@@ -48,7 +32,6 @@ export const DEFAULT_SETTINGS: Settings = {
   aiGuidance: '',
   autoSchedule: false,
   sessionsPerDay: 3,
-  loggingConfig: DEFAULT_LOGGING_CONFIG,
 };
 
 export const EMPTY_AGENT: AgentState = {

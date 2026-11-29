@@ -20,7 +20,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from .compat import default_dir, env, server_db_file
-from .logging_sop import DEFAULT_LOGGING_CONFIG, normalize_logging_config, should_log_action
+from .logging_sop import DEFAULT_LOGGING_CONFIG, logging_options, normalize_logging_config, should_log_action
 from .storage import Conflict, Database, open_blobs
 
 ROLES = ("owner", "admin", "member")
@@ -507,6 +507,21 @@ def create_app(data_dir: str | Path | None = None, open_signup: Optional[bool] =
             args.append(min(limit, 1000))
             rows = con.execute(q, args).fetchall()
         return [dict(r) for r in rows]
+
+    @app.get("/teams/{tid}/audit/counts")
+    def audit_counts(tid: int, profile_id: Optional[int] = None, user=Depends(current_user)):
+        """How many events of each kind the whole history holds, for the Activity filters (the list itself is paged)."""
+        with db.tx() as con:
+            need_role(con, tid, user, "owner", "admin")
+            q = ("SELECT SUM(CASE WHEN action LIKE 'action.%' THEN 1 ELSE 0 END) actions, SUM(CASE WHEN action LIKE 'infra.%' THEN 1 ELSE 0 END) infra, "
+                 "SUM(CASE WHEN action LIKE 'safety.%' THEN 1 ELSE 0 END) safety, COUNT(*) n FROM audit WHERE team_id=?")
+            args: list[Any] = [tid]
+            if profile_id:
+                q += " AND profile_id=?"
+                args.append(profile_id)
+            r = dict(con.execute(q, args).fetchone())
+        a, i, s = (int(r[k] or 0) for k in ("actions", "infra", "safety"))
+        return {"all": int(r["n"]), "actions": a, "infra": i, "safety": s, "team": int(r["n"]) - a - i - s}
 
     @app.post("/teams/{tid}/audit")
     def post_audit_event(tid: int, body: AuditIn, user=Depends(current_user)):
@@ -1224,7 +1239,7 @@ def create_app(data_dir: str | Path | None = None, open_signup: Optional[bool] =
     def get_logging_sop_route(tid: int, user=Depends(current_user)):
         with db.tx() as con:
             need_role(con, tid, user, "owner", "admin", "member")
-            return {"config": pcfg(con, tid)["logging"]}
+            return {"config": pcfg(con, tid)["logging"], **logging_options()}
 
     @app.put("/teams/{tid}/pigeon/logging")
     def put_logging_sop_route(tid: int, body: LoggingIn, user=Depends(current_user)):

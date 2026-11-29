@@ -39,7 +39,7 @@ def test_logging_sop_full_flow():
         assert cfg["log_pause"] is False
 
         # 3. Test Presets Switching
-        for p_name in ("full", "safety_only", "stealth", "standard"):
+        for p_name in ("full", "safety_only", "minimal", "standard"):
             r = tc.put(f"/teams/{tid}/pigeon/logging", json={"config": {"preset": p_name}}, headers=owner_h)
             assert r.status_code == 200, r.text
             cur = r.json()["config"]
@@ -158,3 +158,60 @@ def test_old_database_gets_the_logging_column(tmp_path):
     Database(str(db_file)); Database(str(db_file))
     cols = [r[1] for r in sqlite3.connect(db_file).execute("PRAGMA table_info(pigeon_config)")]
     assert "logging" in cols
+
+
+def _owner(tmp_path):
+    tc = TestClient(create_app(tmp_path, open_signup=True))
+    tok = tc.post("/auth/register", json={"email": "o@x.io", "password": "password123"}).json()["token"]
+    h = {"Authorization": f"Bearer {tok}"}
+    return tc, h, tc.post("/teams", json={"name": "T"}, headers=h).json()["id"]
+
+
+def test_server_is_the_one_place_presets_and_labels_live(tmp_path):
+    tc, h, tid = _owner(tmp_path)
+    r = tc.get(f"/teams/{tid}/pigeon/logging", headers=h).json()
+    assert [p["id"] for p in r["presets"]] == ["standard", "full", "safety_only", "minimal"]
+    assert all(p["values"] == LOGGING_PRESETS[p["id"]] for p in r["presets"])
+    keys = [o["key"] for g in r["groups"] for o in g["options"]]
+    assert sorted(keys) == sorted(k for k in DEFAULT_LOGGING_CONFIG if k != "preset")
+    for text in [g["title"] for g in r["groups"]] + [o["label"] for g in r["groups"] for o in g["options"]] + [p["label"] for p in r["presets"]]:
+        assert text[0].isupper() and text[1:] == text[1:].lower() or "Reddit" in text, f"sentence case: {text!r}"
+    blob = " ".join([g["title"] for g in r["groups"]] + [o["label"] + " " + o["description"] for g in r["groups"] for o in g["options"]]
+                    + [p["label"] for p in r["presets"]]).lower()
+    for jargon in ("governor", "dom ", "webgl", "micro-event", "stealth", "sop", "dwell"):
+        assert jargon not in blob, f"plain words, not {jargon!r}"
+
+
+def test_no_preset_hides_safety_events_and_old_stealth_becomes_minimal():
+    safety = [k for k in ("log_governor", "log_ratelimit", "log_warmup", "log_errors", "log_session")]
+    for name, values in LOGGING_PRESETS.items():
+        assert all(values[k] for k in safety), f"{name} must keep DM limits, rate limits, warm-up, errors and sessions"
+    from pigeon.logging_sop import normalize_logging_config
+    assert normalize_logging_config({"preset": "stealth"})["preset"] == "minimal"
+
+
+def test_counts_cover_the_whole_history_not_one_page(tmp_path):
+    tc, h, tid = _owner(tmp_path)
+    tc.put(f"/teams/{tid}/pigeon/logging", json={"config": {"preset": "full"}}, headers=h)
+    for i in range(230):
+        tc.post(f"/teams/{tid}/audit", json={"action": "action.browse", "detail": f"r/a{i}"}, headers=h)
+    for i in range(3):
+        tc.post(f"/teams/{tid}/audit", json={"action": "safety.ratelimit", "detail": "x"}, headers=h)
+    c = tc.get(f"/teams/{tid}/audit/counts", headers=h).json()
+    assert c["actions"] == 230 and c["safety"] == 3 and c["infra"] == 0
+    assert c["all"] == c["actions"] + c["safety"] + c["team"] and c["team"] >= 1  # team.created etc.
+
+
+def test_on_a_team_the_teams_setting_decides_not_the_agents_copy(tmp_path):
+    sent = []
+
+    class Central:
+        def log_activity(self, action, detail=""):
+            sent.append(action)
+            return True  # the server logged it under the team's setting
+
+    st = State(tmp_path / "pigeon.json")
+    st.settings["logging_config"] = {"preset": "minimal"}  # this copy would drop browsing
+    assert st.record_activity("action.browse", "r/x", central=Central()) is True
+    assert sent == ["action.browse"], "the event reaches the server, which applies the team's setting"
+    assert st.record_activity("action.browse", "r/x") is False, "with no team, the local setting still applies"

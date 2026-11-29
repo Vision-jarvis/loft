@@ -1,21 +1,5 @@
 export type Model = 'deepseek-flash' | 'deepseek-v4-pro';
 
-export interface LoggingConfig {
-  preset: 'full' | 'standard' | 'safety_only' | 'stealth' | 'custom';
-  logBrowse: boolean;
-  logDwell: boolean;
-  logUpvote: boolean;
-  logJoin: boolean;
-  logProxy: boolean;
-  logFingerprint: boolean;
-  logSession: boolean;
-  logErrors: boolean;
-  logGovernor: boolean;
-  logPause: boolean;
-  logRatelimit: boolean;
-  logWarmup: boolean;
-}
-
 export interface Settings {
   deepseekKey: string;
   model: Model;
@@ -40,8 +24,6 @@ export interface Settings {
   aiGuidance: string; // extra instructions appended to the DM-writer prompt
   autoSchedule: boolean; // run sessions on a schedule inside active hours
   sessionsPerDay: number;
-  // Logging SOP
-  loggingConfig?: LoggingConfig;
 }
 
 export interface Product {

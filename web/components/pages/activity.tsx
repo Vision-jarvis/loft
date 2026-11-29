@@ -1,22 +1,12 @@
 "use client";
 import * as React from "react";
-import {
-  Compass,
-  Eye,
-  Fingerprint,
-  Globe,
-  Heart,
-  Search,
-  ShieldAlert,
-  ShieldCheck,
-  Terminal,
-  UserPlus,
-  Users,
-} from "lucide-react";
+import { Compass, Eye, Fingerprint, Globe, Heart, Search, ShieldAlert, ShieldCheck, Terminal, UserPlus, Users } from "lucide-react";
 import { api } from "@/lib/api";
 import { usePigeon } from "@/lib/store";
 import type { PigeonState } from "@/lib/types";
 import { Callout, EmptyState, SkeletonRows } from "../ui/bits";
+import { Button } from "../ui/button";
+import { Input } from "../ui/field";
 import { When } from "../ui/when";
 
 export type AuditRow = {
@@ -53,13 +43,16 @@ export function getActionIcon(action: string) {
   return Users;
 }
 
-const CATEGORY_TAGS: Record<ActivityCategory, { label: string; badge: string; dot: string }> = {
-  all: { label: "All", badge: "bg-surface text-ink", dot: "bg-line2" },
-  actions: { label: "Actions", badge: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20", dot: "bg-emerald-500" },
-  infra: { label: "Infrastructure", badge: "bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20", dot: "bg-blue-500" },
-  safety: { label: "Safety", badge: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20", dot: "bg-amber-500" },
-  team: { label: "Team Admin", badge: "bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20", dot: "bg-purple-500" },
-};
+// Colour tokens only, so light and dark mode both work.
+const CATEGORIES: { id: ActivityCategory; label: string; icon: string; dot: string }[] = [
+  { id: "all", label: "All", icon: "", dot: "" },
+  { id: "actions", label: "Account activity", icon: "bg-ok-bg text-ok", dot: "bg-ok" },
+  { id: "infra", label: "Browser and connection", icon: "bg-hover text-ink2", dot: "bg-line2" },
+  { id: "safety", label: "Limits and safety", icon: "bg-warn-bg text-warn", dot: "bg-warn" },
+  { id: "team", label: "Team changes", icon: "bg-hover text-mute", dot: "bg-mute" },
+];
+const CAT = Object.fromEntries(CATEGORIES.map((c) => [c.id, c])) as Record<ActivityCategory, (typeof CATEGORIES)[number]>;
+type Counts = Record<ActivityCategory, number>;
 
 /** One audit entry as a sentence ("owner@x.io changed bea@x.io's role to admin"), with names instead of ids. */
 export function describe(a: AuditRow, s: PigeonState): { who: string; what: string; category: ActivityCategory } {
@@ -71,23 +64,19 @@ export function describe(a: AuditRow, s: PigeonState): { who: string; what: stri
   const category = getCategory(a.action);
   const what = ((): string => {
     switch (a.action) {
-      // Actions
-      case "action.browse": return `browsed ${d ? (d.startsWith("r/") ? d : `r/${d}`) : "feed"}`;
+      case "action.browse": return `browsed ${d ? (d.startsWith("r/") ? d : `r/${d}`) : "Reddit"}`;
       case "action.read": return `read ${d}`;
       case "action.upvote": return `upvoted ${d}`;
-      case "action.join": return `joined ${d ? (d.startsWith("r/") ? d : `r/${d}`) : "community"}`;
-      // Infrastructure & Session
-      case "infra.proxy": return `verified proxy exit IP (${d})`;
-      case "infra.fingerprint": return `audited browser fingerprint: ${d}`;
-      case "infra.session": return `browser session ${d}`;
-      case "infra.error": return `device error: ${d}`;
-      // Safety & Compliance
-      case "safety.governor": return `governor quota notice: ${d}`;
-      case "safety.pause": return `safety pacing cooldown: ${d}`;
-      case "safety.ratelimit": return `Reddit rate-limit warning: ${d}`;
-      case "safety.warmup": return `warm-up progression: ${d}`;
-      // Team & Pigeon Config
-      case "pigeon.logging_config": return `updated agency logging SOP (${d})`;
+      case "action.join": return `joined ${d ? (d.startsWith("r/") ? d : `r/${d}`) : "a subreddit"}`;
+      case "infra.proxy": return `checked the proxy${d ? `: ${d}` : ""}`;
+      case "infra.fingerprint": return `checked the browser identity${d ? `: ${d}` : ""}`;
+      case "infra.session": return `browser ${d || "opened or closed"}`;
+      case "infra.error": return `hit an error${d ? `: ${d}` : ""}`;
+      case "safety.governor": return `reached the daily message limit${d ? `: ${d}` : ""}`;
+      case "safety.pause": return `waited between messages${d ? `: ${d}` : ""}`;
+      case "safety.ratelimit": return `was slowed down by Reddit${d ? `: ${d}` : ""}`;
+      case "safety.warmup": return `moved forward in warm-up${d ? `: ${d}` : ""}`;
+      case "pigeon.logging_config": return "changed what goes in the activity history";
       case "member.role": return (m = d.match(/user (\d+) -> (\w+)/)) ? `changed ${user(m[1])}'s role to ${ROLE[m[2]] ?? m[2]}` : "changed someone's role";
       case "member.removed": return (m = d.match(/user (\d+)/)) ? `removed ${user(m[1])} from the team` : "removed someone from the team";
       case "member.joined": return `joined the team as ${d ? `${/^[aeiou]/.test(d) ? "an" : "a"} ${ROLE[d] ?? d}` : "a member"}`;
@@ -115,125 +104,74 @@ export function describe(a: AuditRow, s: PigeonState): { who: string; what: stri
   return { who, what, category };
 }
 
-/** The team's history, newest first, with agency category filters and sentence descriptions. */
+/** The team's history, newest first. Filters ask the server (so counts and lists cover the whole history, not one page). */
 export function ActivityList() {
   const { s } = usePigeon();
-  const [rows, setRows] = React.useState<AuditRow[] | null>(null);
-  const [err, setErr] = React.useState("");
   const [category, setCategory] = React.useState<ActivityCategory>("all");
+  const [rows, setRows] = React.useState<AuditRow[] | null>(null);
+  const [counts, setCounts] = React.useState<Counts | null>(null);
+  const [err, setErr] = React.useState("");
   const [search, setSearch] = React.useState("");
+  const [tick, setTick] = React.useState(0);
 
   React.useEffect(() => {
-    api<AuditRow[]>("GET", "/audit")
-      .then(setRows)
-      .catch((e) => setErr(e.message));
-  }, []);
+    api<Counts>("GET", "/audit/counts").then((c) => setCounts(c && typeof c.all === "number" ? c : null)).catch(() => setCounts(null));
+  }, [tick]);
+  React.useEffect(() => {
+    let live = true;
+    setRows(null); setErr("");
+    api<AuditRow[]>("GET", category === "all" ? "/audit" : `/audit?category=${category}`)
+      .then((r) => { if (live) setRows(r); }).catch((e) => { if (live) setErr((e as Error).message); });
+    return () => { live = false; };
+  }, [category, tick]);
 
-  if (err) return <Callout tone="bad">Couldn&apos;t load the activity: {err}</Callout>;
-  if (!rows) return <SkeletonRows n={6} />;
-  if (!rows.length) return <EmptyState compact title="Nothing has happened yet" />;
+  if (err) return <Callout tone="bad" action={<Button size="sm" onClick={() => setTick(tick + 1)}>Try again</Button>}>Couldn&apos;t load the activity. {err}</Callout>;
+  if (counts?.all === 0) return <EmptyState compact title="Nothing has happened yet" />;
 
-  const counts: Record<ActivityCategory, number> = {
-    all: rows.length,
-    actions: rows.filter((r) => r.action.startsWith("action.")).length,
-    infra: rows.filter((r) => r.action.startsWith("infra.")).length,
-    safety: rows.filter((r) => r.action.startsWith("safety.")).length,
-    team: rows.filter(
-      (r) => !r.action.startsWith("action.") && !r.action.startsWith("infra.") && !r.action.startsWith("safety.")
-    ).length,
-  };
-
-  const filtered = rows.filter((a) => {
-    const cat = getCategory(a.action);
-    if (category !== "all" && cat !== category) return false;
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      const matchAction = a.action.toLowerCase().includes(q);
-      const matchDetail = (a.detail || "").toLowerCase().includes(q);
-      const matchEmail = (a.email || "").toLowerCase().includes(q);
-      if (!matchAction && !matchDetail && !matchEmail) return false;
-    }
-    return true;
-  });
-
-  const categories: { id: ActivityCategory; label: string }[] = [
-    { id: "all", label: "All Events" },
-    { id: "actions", label: "Actions" },
-    { id: "infra", label: "Infrastructure" },
-    { id: "safety", label: "Safety & Compliance" },
-    { id: "team", label: "Team Admin" },
-  ];
+  const q = search.trim().toLowerCase();
+  const shown = (rows ?? []).filter((a) => !q || [a.action, a.detail, a.email ?? "", describe(a, s).what].some((t) => t.toLowerCase().includes(q)));
 
   return (
     <div className="space-y-4">
-      {/* Category Filter Bar */}
       <div className="flex flex-col gap-2 pt-1 pb-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Activity Categories">
-          {categories.map((c) => {
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Show">
+          {CATEGORIES.map((c) => {
             const active = category === c.id;
             return (
-              <button
-                key={c.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setCategory(c.id)}
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
-                  active
-                    ? "bg-ink text-on-ink shadow-sm"
-                    : "bg-surface hover:bg-hover text-mute hover:text-ink border border-line"
-                }`}
-              >
-                <span>{c.label}</span>
-                <span
-                  className={`rounded-full px-1.5 text-xs tabular-nums ${
-                    active ? "bg-card/20 text-on-ink" : "bg-hover text-mute"
-                  }`}
-                >
-                  {counts[c.id]}
-                </span>
+              <button key={c.id} type="button" aria-pressed={active} onClick={() => setCategory(c.id)}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors ${
+                  active ? "border-ink bg-ink text-on-ink" : "border-line bg-card text-mute hover:bg-hover hover:text-ink"}`}>
+                {c.label}
+                {typeof counts?.[c.id] === "number" && <span className={`tabular-nums ${active ? "text-on-ink/70" : "text-mute"}`}>{counts![c.id].toLocaleString()}</span>}
               </button>
             );
           })}
         </div>
-        <div className="relative min-w-44 max-w-xs">
-          <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-mute" aria-hidden />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search activity..."
-            className="w-full rounded-md border border-line bg-card py-1 pl-8 pr-2.5 text-xs placeholder:text-mute focus:border-ink focus:outline-none"
-          />
+        <div className="relative w-full sm:max-w-xs">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-mute" aria-hidden />
+          <Input density="sm" type="search" aria-label="Search activity" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search activity" className="pl-8" />
         </div>
       </div>
 
-      {/* Rows */}
-      {filtered.length === 0 ? (
-        <EmptyState compact title="No activities match the current filter" />
+      {!rows ? <SkeletonRows n={6} /> : shown.length === 0 ? (
+        <EmptyState compact title={q ? "Nothing matches that search" : category === "all" ? "Nothing has happened yet" : "Nothing of this kind yet"} body={q ? "Search looks through the latest 200 entries in this view." : undefined} />
       ) : (
         <ol className="divide-y divide-line">
-          {filtered.map((a, i) => {
+          {shown.map((a, i) => {
             const x = describe(a, s);
             const Icon = getActionIcon(a.action);
-            const meta = CATEGORY_TAGS[x.category];
+            const meta = CAT[x.category];
             return (
-              <li key={a.id || i} className="flex items-start gap-3 py-3 text-sm">
-                <div
-                  className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-md border border-line ${meta.badge}`}
-                  title={meta.label}
-                >
+              <li key={a.id ?? i} className="flex items-start gap-3 py-3 text-sm">
+                <div className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-md ${meta.icon}`} title={meta.label}>
                   <Icon className="size-3.5" aria-hidden />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline gap-1.5">
-                    <b className="font-medium">{x.who}</b>
-                    <span className="text-ink">{x.what}</span>
-                  </div>
+                  <div><b className="font-medium">{x.who}</b> {x.what}</div>
                   <div className="mt-0.5 flex items-center gap-2 text-xs text-mute">
                     <span className={`inline-block size-1.5 rounded-full ${meta.dot}`} aria-hidden />
-                    <span className="capitalize">{meta.label}</span>
-                    <span>&middot;</span>
+                    <span>{meta.label}</span>
+                    <span aria-hidden>&middot;</span>
                     <When t={a.at} />
                   </div>
                 </div>

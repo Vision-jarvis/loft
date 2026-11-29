@@ -94,6 +94,7 @@ class FakeApi:
         self.ops: dict = {}
         self.routes: dict = {}
         self.calls: list[tuple[str, str, object]] = []
+        self.urls: list[str] = []  # "METHOD /path?query", for checking what a page asked for
         self.hold: set[str] = set()   # "METHOD /path" regexes to hold until release()
         self.held: list = []
 
@@ -122,9 +123,9 @@ class FakeApi:
             return dict(settings=self.settings, out="")
         return dict(opportunities=[], ideas=[], posted=[], template="Hi {name}", undo=False, product=None, subreddits=[], out="")
 
-    def answer(self, method: str, path: str, body):
-        for pat, fn in self.routes.items():
-            m = re.fullmatch(pat, f"{method} {path}")
+    def answer(self, method: str, path: str, body, query: str = ""):
+        for pat, fn in self.routes.items():  # a route can name a query ("GET /audit\\?category=safety") or just the path
+            m = (query and re.fullmatch(pat, f"{method} {path}?{query}")) or re.fullmatch(pat, f"{method} {path}")
             if m:
                 out = fn(body, m) if callable(fn) else fn
                 return out if isinstance(out, tuple) else (200, out)
@@ -151,7 +152,7 @@ class FakeApi:
                 body = json.loads(req.post_data)
             except ValueError:
                 body = req.post_data
-        code, out = self.answer(req.method, path, body)
+        code, out = self.answer(req.method, path, body, urlparse(req.url).query)
         route.fulfill(status=code, content_type="application/json", body=json.dumps(out))
 
     def handle(self, route, req):
@@ -166,6 +167,7 @@ class FakeApi:
                     body = req.post_data
             if req.method != "GET" or path != "/state":
                 self.calls.append((req.method, path, body))
+                self.urls.append(f"{req.method} {path}" + (f"?{u.query}" if u.query else ""))
             if any(re.fullmatch(h, f"{req.method} {path}") for h in self.hold):
                 self.held.append((route, req))
                 return

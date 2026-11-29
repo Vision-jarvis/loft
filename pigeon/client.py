@@ -251,6 +251,9 @@ class Client:
             params["profile_id"] = profile_id
         return self.j("GET", f"/teams/{tid}/audit", params=params)
 
+    def audit_counts(self, tid: int, profile_id: Optional[int] = None) -> dict:
+        return self.j("GET", f"/teams/{tid}/audit/counts", params={"profile_id": profile_id} if profile_id else None)
+
     def post_audit(self, tid: int, action: str, profile_id: Optional[int] = None, detail: str = "") -> dict:
         return self.j("POST", f"/teams/{tid}/audit", {"action": action, "profile_id": profile_id, "detail": detail})
 

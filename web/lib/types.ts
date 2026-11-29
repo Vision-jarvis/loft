@@ -24,22 +24,11 @@ export type PigeonState = {
   templates?: { id: number; name: string; settings: Record<string, unknown> }[]; runners?: { id: number; name: string; url: string }[];
 };
 export type Lead = { username: string; fit: number; status: string; subreddit?: string; reason: string; message?: string; error?: string };
-export type LoggingPreset = "full" | "standard" | "safety_only" | "stealth" | "custom";
-export type LoggingConfig = {
-  preset: LoggingPreset;
-  log_browse: boolean;
-  log_dwell: boolean;
-  log_upvote: boolean;
-  log_join: boolean;
-  log_proxy: boolean;
-  log_fingerprint: boolean;
-  log_session: boolean;
-  log_errors: boolean;
-  log_governor: boolean;
-  log_pause: boolean;
-  log_ratelimit: boolean;
-  log_warmup: boolean;
-};
+export type LoggingPreset = "standard" | "full" | "safety_only" | "minimal" | "custom";
+export type LoggingKey = "log_browse" | "log_dwell" | "log_upvote" | "log_join" | "log_proxy" | "log_fingerprint" | "log_session"
+  | "log_errors" | "log_governor" | "log_pause" | "log_ratelimit" | "log_warmup";
+/** The team's activity log settings. Wording and presets come from the server (pigeon/logging_sop.py). */
+export type LoggingConfig = { preset: LoggingPreset } & Record<LoggingKey, boolean>;
 export type Overview = {
   profiles: number; members: number; members_without_key: string[]; running: { name: string; email: string; device: string }[];
   bytes: number; versions: number; open_invites: number; key_epoch: number; rotating: boolean; last_rotation: number | null;

@@ -1,135 +1,80 @@
-"""Agency Logging Standard Operating Procedure (SOP) configuration and evaluation.
+"""What a team's accounts write to the team's activity history (the "logging SOP").
 
-Allows teams and agencies to customize what device and agent activities are logged:
-- Action types: browsing sessions, dwell/reading time, post/comment upvotes, subreddit joins.
-- Session & Infrastructure: proxy exit IP changes, fingerprint audits, session start/stop, errors.
-- Safety & Compliance: governor quota hits, pauses, rate limits, warm-up phase transitions.
+This module is the only place the options, their wording and the presets live. The dashboard reads them from
+GET /teams/{tid}/pigeon/logging, so nothing is copied into the UI.
+
+No preset turns off the safety events (DM limits, Reddit rate limits, warm-up, errors, sessions): the history has to show
+when and why an account was held back.
 """
 from __future__ import annotations
 
 from typing import Any
 
-DEFAULT_LOGGING_CONFIG: dict[str, Any] = {
-    "preset": "standard",
-    # Action types
-    "log_browse": True,
-    "log_dwell": True,
-    "log_upvote": True,
-    "log_join": True,
-    # Session & Infrastructure
-    "log_proxy": True,
-    "log_fingerprint": False,
-    "log_session": True,
-    "log_errors": True,
-    # Safety & Compliance
-    "log_governor": True,
-    "log_pause": False,
-    "log_ratelimit": True,
-    "log_warmup": True,
-}
+# key -> (action it controls, label, description). Grouped for the settings page.
+GROUPS: list[tuple[str, list[tuple[str, str, str, str]]]] = [
+    ("What accounts do", [
+        ("log_browse", "action.browse", "Browsing subreddits", "When an account opens a subreddit and looks through its posts."),
+        ("log_dwell", "action.read", "Reading posts", "When an account opens a post to read it, and for how long."),
+        ("log_upvote", "action.upvote", "Upvotes", "Each post or comment an account upvotes."),
+        ("log_join", "action.join", "Joining subreddits", "When an account joins a subreddit."),
+    ]),
+    ("Browser and connection", [
+        ("log_session", "infra.session", "Browser opened and closed", "When an account's browser starts or stops, and on which computer."),
+        ("log_proxy", "infra.proxy", "Proxy checks", "When the proxy is checked, with the address it connected from."),
+        ("log_fingerprint", "infra.fingerprint", "Browser identity checks", "When the browser's identity (screen, system, graphics) is checked. Usually noisy."),
+        ("log_errors", "infra.error", "Errors", "Pages that didn't load and steps that failed."),
+    ]),
+    ("Limits and safety", [
+        ("log_governor", "safety.governor", "Daily message limit reached", "When messages are held because the account hit its daily limit or is outside its hours."),
+        ("log_ratelimit", "safety.ratelimit", "Reddit rate limits and captchas", "When Reddit slows an account down or shows a captcha, and how long it's paused."),
+        ("log_warmup", "safety.warmup", "Warm-up progress", "When an account moves to the next warm-up step and can send more."),
+        ("log_pause", "safety.pause", "Waits between messages", "Each wait between messages. Usually noisy."),
+    ]),
+]
+
+ACTION_CONFIG_MAP: dict[str, str] = {action: key for _, opts in GROUPS for key, action, _, _ in opts}
+ALL_KEYS = [key for _, opts in GROUPS for key, *_ in opts]
+SAFETY_KEYS = ("log_session", "log_errors", "log_governor", "log_ratelimit", "log_warmup")  # every preset keeps these on
+
+
+def _preset(name: str, off: tuple[str, ...] = ()) -> dict[str, Any]:
+    assert not set(off) & set(SAFETY_KEYS)
+    return {"preset": name, **{k: k not in off for k in ALL_KEYS}}
+
 
 LOGGING_PRESETS: dict[str, dict[str, Any]] = {
-    "full": {
-        "preset": "full",
-        "log_browse": True,
-        "log_dwell": True,
-        "log_upvote": True,
-        "log_join": True,
-        "log_proxy": True,
-        "log_fingerprint": True,
-        "log_session": True,
-        "log_errors": True,
-        "log_governor": True,
-        "log_pause": True,
-        "log_ratelimit": True,
-        "log_warmup": True,
-    },
-    "standard": {
-        "preset": "standard",
-        "log_browse": True,
-        "log_dwell": True,
-        "log_upvote": True,
-        "log_join": True,
-        "log_proxy": True,
-        "log_fingerprint": False,
-        "log_session": True,
-        "log_errors": True,
-        "log_governor": True,
-        "log_pause": False,
-        "log_ratelimit": True,
-        "log_warmup": True,
-    },
-    "safety_only": {
-        "preset": "safety_only",
-        "log_browse": False,
-        "log_dwell": False,
-        "log_upvote": False,
-        "log_join": False,
-        "log_proxy": True,
-        "log_fingerprint": False,
-        "log_session": True,
-        "log_errors": True,
-        "log_governor": True,
-        "log_pause": True,
-        "log_ratelimit": True,
-        "log_warmup": True,
-    },
-    "stealth": {
-        "preset": "stealth",
-        "log_browse": False,
-        "log_dwell": False,
-        "log_upvote": False,
-        "log_join": False,
-        "log_proxy": False,
-        "log_fingerprint": False,
-        "log_session": True,
-        "log_errors": True,
-        "log_governor": False,
-        "log_pause": False,
-        "log_ratelimit": True,
-        "log_warmup": False,
-    },
+    "standard": _preset("standard", off=("log_fingerprint", "log_pause")),
+    "full": _preset("full"),
+    "safety_only": _preset("safety_only", off=("log_browse", "log_dwell", "log_upvote", "log_join", "log_proxy", "log_fingerprint")),
+    "minimal": _preset("minimal", off=("log_browse", "log_dwell", "log_upvote", "log_join", "log_proxy", "log_fingerprint", "log_pause")),
 }
+PRESET_LABELS = {"standard": "Standard (recommended)", "full": "Everything", "safety_only": "Safety and connection",
+                 "minimal": "Only limits and safety"}
+LEGACY_PRESETS = {"stealth": "minimal"}  # renamed: an old "stealth" setting keeps working
+DEFAULT_LOGGING_CONFIG: dict[str, Any] = dict(LOGGING_PRESETS["standard"])
 
-ACTION_CONFIG_MAP: dict[str, str] = {
-    "action.browse": "log_browse",
-    "action.read": "log_dwell",
-    "action.upvote": "log_upvote",
-    "action.join": "log_join",
-    "infra.proxy": "log_proxy",
-    "infra.fingerprint": "log_fingerprint",
-    "infra.session": "log_session",
-    "infra.error": "log_errors",
-    "safety.governor": "log_governor",
-    "safety.pause": "log_pause",
-    "safety.ratelimit": "log_ratelimit",
-    "safety.warmup": "log_warmup",
-}
 
-ACTION_CATEGORY_MAP: dict[str, str] = {
-    "action": "actions",
-    "infra": "infra",
-    "safety": "safety",
-}
+def logging_options() -> dict[str, Any]:
+    """The presets and options as the settings page shows them."""
+    return {"presets": [{"id": p, "label": PRESET_LABELS[p], "values": v} for p, v in LOGGING_PRESETS.items()],
+            "groups": [{"title": title, "options": [{"key": k, "label": label, "description": desc} for k, _, label, desc in opts]}
+                       for title, opts in GROUPS]}
 
 
 def normalize_logging_config(raw: dict | None) -> dict[str, Any]:
-    """Return a clean logging config dictionary with defaults applied."""
+    """A clean config: a known preset's values, then any on/off overrides. Overrides that differ from the preset make it custom."""
     if not isinstance(raw, dict):
         return dict(DEFAULT_LOGGING_CONFIG)
-    preset = raw.get("preset")
-    base = dict(LOGGING_PRESETS.get(preset, DEFAULT_LOGGING_CONFIG))
-    for k in DEFAULT_LOGGING_CONFIG:
-        if k in raw and isinstance(raw[k], bool):
-            base[k] = raw[k]
-    base["preset"] = preset if preset in LOGGING_PRESETS else "custom"
-    return base
+    preset = LEGACY_PRESETS.get(raw.get("preset"), raw.get("preset"))
+    out = dict(LOGGING_PRESETS.get(preset, DEFAULT_LOGGING_CONFIG))
+    for k in ALL_KEYS:
+        if isinstance(raw.get(k), bool):
+            out[k] = raw[k]
+    out["preset"] = preset if preset in LOGGING_PRESETS and all(out[k] == LOGGING_PRESETS[preset][k] for k in ALL_KEYS) else "custom"
+    return out
 
 
 def should_log_action(cfg: dict | None, action: str) -> bool:
-    """Return True if action should be logged according to the logging SOP."""
+    """Whether this action goes into the history under this config. Actions it doesn't know about always do."""
     key = ACTION_CONFIG_MAP.get(action)
-    if not key:
-        return True
-    conf = normalize_logging_config(cfg)
-    return bool(conf.get(key, True))
+    return True if not key else bool(normalize_logging_config(cfg).get(key, True))
