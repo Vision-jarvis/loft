@@ -1,0 +1,24 @@
+{
+  "status": "success",
+  "thread_url": "https://www.reddit.com/r/webdev/comments/1y7o1c9/remade_the_ui_ux_in_my_free_svg_editor/",
+  "thread_title": "Remade the UI & UX in my free SVG editor. : r/webdev",
+  "comment_text": "Really clean work. Having this run completely client-side without a mandatory account or email wall is super refreshing for quick SVG tweaks.\n\nThe Illustrator keybindings make the learning curve a lot flatter. One small quality-of-life suggestion if you\u2019re iterating on the canvas: an option or shortcut for path point simplification (reducing node count on freehand curves). When importing complex vector paths, that usually makes a huge difference in file weight and rendering speed.\n\nLooking forward to seeing the Tauri desktop build when you drop it!",
+  "proxy_exit_ip": "46.174.38.33",
+  "proxy_server": "http://p.webshare.io:80",
+  "verification": {
+    "bodyContainsText": true,
+    "matchingComment": {
+      "author": "Elegant_Slip_4155",
+      "score": "1",
+      "text": "Elegant_Slip_4155\n\u2022\n1m ago\n\nReally clean work. Having this run completely client-side without a mandatory account or email wall is super refreshing for quick SVG tweaks.\n\nThe Illustrator keybindings make the learning curve a lot flatter. One small quality-of-life suggestion if you\u2019re iterating on th",
+      "id": "t1_19tdor6ojuow2"
+    },
+    "totalComments": 18
+  },
+  "proof_files": [
+    "comment_drafted_in_editor.png",
+    "comment_posted_webdev.png",
+    "comment_element_proof.png"
+  ],
+  "timestamp": "2026-11-29 18:49:12 UTC"
+}

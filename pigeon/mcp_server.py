@@ -1,0 +1,469 @@
+"""Pigeon Model Context Protocol (MCP) Server.
+
+Exposes Pigeon's anti-detect browser engine, persistent profiles, residential proxy routing,
+and stealth Reddit automation as standard MCP tools for coding agents (Claude Desktop,
+Cursor, Windsurf, Roo Code, Cline, Antigravity, etc.).
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+from mcp.server.mcpserver import MCPServer
+
+from pigeon.engine import prepare_launch, check_proxy
+from pigeon.agent.bridge import Bridge
+from pigeon.logging_sop import (
+    DEFAULT_LOGGING_CONFIG,
+    LOGGING_PRESETS,
+    normalize_logging_config,
+    should_log_action,
+)
+
+server = MCPServer(
+    name="Pigeon Anti-Detect Reddit Automation",
+    description="High-stealth Reddit automation with residential proxies and anti-detect browser profiles."
+)
+
+DEFAULT_PROFILE_DIR = Path("reddit_session_data").resolve()
+
+
+def _resolve_paths(profile_dir: Optional[str] = None) -> tuple[Path, Path, Path]:
+    root = Path(profile_dir).resolve() if profile_dir else DEFAULT_PROFILE_DIR
+    meta_file = root / "profile_meta.json"
+    user_data = root / "browser_data"
+    return root, meta_file, user_data
+
+
+def _get_profile_info(profile_dir: Optional[str] = None) -> dict:
+    _, meta_file, _ = _resolve_paths(profile_dir)
+    if not meta_file.exists():
+        raise FileNotFoundError(f"Profile metadata not found at {meta_file}")
+    return json.loads(meta_file.read_text(encoding="utf-8"))
+
+
+# ==============================================================================
+# MCP Tools
+# ==============================================================================
+
+@server.tool()
+def get_profile_status(profile_dir: Optional[str] = None) -> dict:
+    """Inspects the persistent profile, active proxy status, and exit identity.
+
+    Args:
+        profile_dir: Optional path to profile directory (defaults to reddit_session_data).
+    """
+    root, meta_file, user_data = _resolve_paths(profile_dir)
+    if not meta_file.exists():
+        return {"ok": False, "error": f"Profile not found at {root}"}
+
+    info = json.loads(meta_file.read_text(encoding="utf-8"))
+    proxy_chk = check_proxy(info.get("proxy", {})) if info.get("proxy") else {"ok": False, "error": "No proxy configured"}
+
+    cookies_sqlite = user_data / "cookies.sqlite"
+    has_cookies = cookies_sqlite.exists()
+
+    sop_cfg = info.get("logging_config") or DEFAULT_LOGGING_CONFIG
+
+    return {
+        "ok": True,
+        "profile_dir": str(root),
+        "proxy": {
+            "server": info.get("proxy", {}).get("server"),
+            "working": proxy_chk.get("ok", False),
+            "exit_ip": proxy_chk.get("ip"),
+            "latency_ms": proxy_chk.get("ms"),
+        },
+        "fingerprint": {
+            "browser": info.get("fingerprint", {}).get("browser", "Firefox"),
+            "os": info.get("os", "windows"),
+            "screen": info.get("fingerprint", {}).get("screen", {}),
+        },
+        "session": {
+            "cookies_present": has_cookies,
+            "browser_data_dir": str(user_data),
+        },
+        "logging_sop": {
+            "preset": sop_cfg.get("preset", "standard"),
+            "actions_logged": [k for k, v in sop_cfg.get("actions", {}).items() if v],
+        }
+    }
+
+
+@server.tool()
+def browse_reddit_feed(subreddit: str = "webdev", sort: str = "hot", max_posts: int = 10, profile_dir: Optional[str] = None) -> dict:
+    """Browses a subreddit feed using the anti-detect browser and extracts candidate posts.
+
+    Args:
+        subreddit: Name of the subreddit without 'r/' (e.g. 'webdev', 'technology', 'AskReddit').
+        sort: Sort mode ('hot', 'new', 'top').
+        max_posts: Maximum number of posts to scan (default 10).
+        profile_dir: Optional custom profile directory.
+    """
+    from camoufox.sync_api import Camoufox
+
+    root, _, user_data = _resolve_paths(profile_dir)
+    info = _get_profile_info(profile_dir)
+    opts = prepare_launch(info, user_data, headless=True)
+    target_url = f"https://www.reddit.com/r/{subreddit}/{sort}/"
+
+    with Camoufox(**opts) as context:
+        page = context.pages[0] if context.pages else context.new_page()
+        page.set_default_timeout(35000)
+        page.goto(target_url, wait_until="domcontentloaded")
+        time.sleep(4)
+
+        bridge = Bridge(page, pace=1.0)
+        bridge.ensure()
+
+        browse_res = bridge.cmd({"cmd": "browse", "maxPosts": max_posts, "seconds": 15})
+        posts = browse_res.get("posts", [])
+
+        # Log via SOP
+        sop_cfg = info.get("logging_config") or DEFAULT_LOGGING_CONFIG
+        should_log_action(sop_cfg, "browse")
+
+        return {
+            "ok": True,
+            "subreddit": subreddit,
+            "sort": sort,
+            "url": target_url,
+            "post_count": len(posts),
+            "posts": posts
+        }
+
+
+@server.tool()
+def read_reddit_thread(url: str, dwell_seconds: int = 12, profile_dir: Optional[str] = None) -> dict:
+    """Reads a Reddit discussion thread with human dwell time, returning post content and top comments.
+
+    Args:
+        url: Full thread URL or permalink.
+        dwell_seconds: Seconds to dwell on thread to simulate natural reading (default 12).
+        profile_dir: Optional custom profile directory.
+    """
+    from camoufox.sync_api import Camoufox
+
+    root, _, user_data = _resolve_paths(profile_dir)
+    info = _get_profile_info(profile_dir)
+    opts = prepare_launch(info, user_data, headless=True)
+
+    with Camoufox(**opts) as context:
+        page = context.pages[0] if context.pages else context.new_page()
+        page.set_default_timeout(35000)
+        page.goto(url, wait_until="domcontentloaded")
+        time.sleep(4)
+
+        bridge = Bridge(page, pace=1.0)
+        bridge.ensure()
+
+        read_res = bridge.cmd({"cmd": "readPost"})
+        time.sleep(min(dwell_seconds, 60))
+
+        sop_cfg = info.get("logging_config") or DEFAULT_LOGGING_CONFIG
+        should_log_action(sop_cfg, "read")
+
+        return {
+            "ok": True,
+            "url": url,
+            "thread": read_res
+        }
+
+
+@server.tool()
+def post_reddit_comment(thread_url: str, comment_text: str, dry_run: bool = True, profile_dir: Optional[str] = None) -> dict:
+    """Publishes a comment to a Reddit thread with anti-detect typing pacing and captures proof.
+
+    Args:
+        thread_url: URL of the target Reddit thread.
+        comment_text: The comment content to post.
+        dry_run: When True (default), simulates the action and returns a preview without posting.
+                 Set to False to execute the real live comment.
+        profile_dir: Optional custom profile directory.
+    """
+    if dry_run:
+        return {
+            "ok": True,
+            "mode": "dry_run",
+            "preview": {
+                "target_thread": thread_url,
+                "comment_length": len(comment_text),
+                "paragraphs": len(comment_text.split("\n\n")),
+                "comment_text": comment_text,
+            },
+            "notice": "Call with dry_run=False to execute live comment on Reddit."
+        }
+
+    from camoufox.sync_api import Camoufox
+
+    root, _, user_data = _resolve_paths(profile_dir)
+    info = _get_profile_info(profile_dir)
+    opts = prepare_launch(info, user_data, headless=True)
+
+    with Camoufox(**opts) as context:
+        page = context.pages[0] if context.pages else context.new_page()
+        page.set_viewport_size({"width": 1400, "height": 950})
+        page.set_default_timeout(35000)
+
+        page.goto(thread_url, wait_until="domcontentloaded")
+        time.sleep(5)
+
+        # Dismiss cookies
+        page.evaluate("""() => {
+            const b = Array.from(document.querySelectorAll('button')).find(el => /accept all|reject optional/i.test(el.innerText));
+            if (b) b.click();
+        }""")
+        time.sleep(1)
+
+        # Trigger composer
+        rect = page.evaluate("""() => {
+            const el = document.querySelector('comment-composer-host faceplate-textarea-input[data-testid="trigger-button"]');
+            if (el) {
+                el.scrollIntoView({ block: 'center' });
+                const r = el.getBoundingClientRect();
+                return { x: r.x, y: r.y, w: r.width, h: r.height };
+            }
+            return null;
+        }""")
+        if not rect:
+            return {"ok": False, "error": "Comment trigger button not found on page"}
+
+        page.mouse.click(rect['x'] + rect['w'] / 2, rect['y'] + rect['h'] / 2)
+        time.sleep(2)
+
+        # Type comment paragraphs
+        paragraphs = comment_text.split("\n\n")
+        for i, para in enumerate(paragraphs):
+            page.keyboard.type(para, delay=16)
+            if i < len(paragraphs) - 1:
+                page.keyboard.press("Shift+Enter")
+                page.keyboard.press("Shift+Enter")
+                time.sleep(0.3)
+
+        time.sleep(1.5)
+        draft_img = str(root / "mcp_comment_draft.png")
+        page.screenshot(path=draft_img)
+
+        # Submit
+        submit_btn = page.locator('comment-composer-host button:has-text("Comment"), shreddit-composer button:has-text("Comment")').first
+        submit_btn.wait_for(state="visible", timeout=6000)
+        time.sleep(1)
+        submit_btn.click()
+        time.sleep(7)
+
+        posted_img = str(root / "mcp_comment_posted.png")
+        page.screenshot(path=posted_img)
+
+        # Check DOM for verification
+        verified = page.evaluate("""(snippet) => {
+            const comments = Array.from(document.querySelectorAll('shreddit-comment'));
+            const matched = comments.find(c => c.innerText && c.innerText.includes(snippet));
+            return {
+                bodyContainsText: document.body.innerText.includes(snippet),
+                matchedAuthor: matched ? matched.getAttribute('author') : null,
+                totalComments: comments.length
+            };
+        }""", comment_text[:50])
+
+        sop_cfg = info.get("logging_config") or DEFAULT_LOGGING_CONFIG
+        should_log_action(sop_cfg, "comment")
+
+        return {
+            "ok": True,
+            "thread_url": thread_url,
+            "verified": verified,
+            "proof_screenshots": {
+                "draft": draft_img,
+                "posted": posted_img
+            }
+        }
+
+
+@server.tool()
+def send_reddit_dm(recipient: str, message: str, dry_run: bool = True, profile_dir: Optional[str] = None) -> dict:
+    """Sends a direct message to a Reddit user via Chat with delivery verification.
+
+    Args:
+        recipient: Reddit username without 'u/' (e.g. 'Curious-Mind9401').
+        message: The message body to send.
+        dry_run: When True (default), validates the profile without sending.
+                 Set to False to send the message.
+        profile_dir: Optional custom profile directory.
+    """
+    clean_user = recipient.replace("u/", "").strip()
+    if dry_run:
+        return {
+            "ok": True,
+            "mode": "dry_run",
+            "preview": {
+                "recipient": clean_user,
+                "message": message,
+                "char_count": len(message)
+            },
+            "notice": "Call with dry_run=False to dispatch live message on Reddit."
+        }
+
+    from camoufox.sync_api import Camoufox
+
+    root, _, user_data = _resolve_paths(profile_dir)
+    info = _get_profile_info(profile_dir)
+    opts = prepare_launch(info, user_data, headless=True)
+
+    with Camoufox(**opts) as context:
+        page = context.pages[0] if context.pages else context.new_page()
+        page.set_viewport_size({"width": 1400, "height": 950})
+        page.set_default_timeout(35000)
+
+        # 1. First visit profile to obtain direct chat endpoint
+        profile_url = f"https://www.reddit.com/user/{clean_user}/"
+        page.goto(profile_url, wait_until="domcontentloaded")
+        time.sleep(5)
+
+        chat_btn = page.locator('a:has-text("Start Chat"), [aria-label="Open chat"]').first
+        if not chat_btn.is_visible(timeout=5000):
+            return {"ok": False, "error": f"Chat is not enabled or available for user u/{clean_user}"}
+
+        chat_href = chat_btn.get_attribute("href")
+        chat_url = chat_href if chat_href and chat_href.startswith("http") else f"https://chat.reddit.com"
+
+        page.goto(chat_url, wait_until="domcontentloaded")
+        time.sleep(6)
+
+        # Dismiss cookies
+        page.evaluate("""() => {
+            const b = Array.from(document.querySelectorAll('button')).find(el => /accept all|reject optional/i.test(el.innerText));
+            if (b) b.click();
+        }""")
+        time.sleep(1)
+
+        # Focus shadow DOM textarea
+        page.evaluate("""() => {
+            function deepQueryAll(selector, root = document) {
+                const out = [];
+                const walk = (node) => {
+                    out.push(...Array.from(node.querySelectorAll(selector)));
+                    for (const el of Array.from(node.querySelectorAll('*'))) {
+                        if (el.shadowRoot) walk(el.shadowRoot);
+                    }
+                };
+                if (root instanceof Element && root.shadowRoot) walk(root.shadowRoot);
+                walk(root);
+                return out;
+            }
+            const area = deepQueryAll('textarea').find(t => {
+                const r = t.getBoundingClientRect();
+                return r.width > 200 && r.height > 10;
+            });
+            if (area) {
+                area.focus();
+                area.click();
+            }
+        }""")
+        time.sleep(1)
+
+        page.keyboard.type(message, delay=18)
+        time.sleep(1.5)
+
+        draft_img = str(root / "mcp_dm_draft.png")
+        page.screenshot(path=draft_img)
+
+        # Send
+        page.keyboard.press("Enter")
+        time.sleep(5)
+
+        sent_img = str(root / "mcp_dm_sent.png")
+        page.screenshot(path=sent_img)
+
+        verified = page.evaluate("""(snippet) => {
+            function deepQueryAll(selector, root = document) {
+                const out = [];
+                const walk = (node) => {
+                    out.push(...Array.from(node.querySelectorAll(selector)));
+                    for (const el of Array.from(node.querySelectorAll('*'))) {
+                        if (el.shadowRoot) walk(el.shadowRoot);
+                    }
+                };
+                if (root instanceof Element && root.shadowRoot) walk(root.shadowRoot);
+                walk(root);
+                return out;
+            }
+            return deepQueryAll('*').some(el => (el.innerText || '').includes(snippet));
+        }""", message)
+
+        sop_cfg = info.get("logging_config") or DEFAULT_LOGGING_CONFIG
+        should_log_action(sop_cfg, "dm")
+
+        return {
+            "ok": True,
+            "recipient": clean_user,
+            "message": message,
+            "delivered": verified,
+            "proof_screenshots": {
+                "draft": draft_img,
+                "sent": sent_img
+            }
+        }
+
+
+@server.tool()
+def configure_logging_sop(preset: str = "standard", custom_config: Optional[dict] = None, profile_dir: Optional[str] = None) -> dict:
+    """Updates the Agency Logging SOP policy (standard, full, safety_only, stealth, custom).
+
+    Args:
+        preset: One of 'standard', 'full', 'safety_only', 'stealth', 'custom'.
+        custom_config: Optional dict of category toggles if preset is 'custom'.
+        profile_dir: Optional custom profile directory.
+    """
+    root, meta_file, _ = _resolve_paths(profile_dir)
+    info = _get_profile_info(profile_dir)
+
+    if preset != "custom" and preset in LOGGING_PRESETS:
+        new_cfg = LOGGING_PRESETS[preset]
+    elif custom_config:
+        new_cfg = normalize_logging_config({**custom_config, "preset": "custom"})
+    else:
+        new_cfg = DEFAULT_LOGGING_CONFIG
+
+    info["logging_config"] = new_cfg
+    meta_file.write_text(json.dumps(info, indent=2), encoding="utf-8")
+
+    return {
+        "ok": True,
+        "active_preset": new_cfg.get("preset"),
+        "config": new_cfg
+    }
+
+
+@server.tool()
+def get_proof_screenshot(image_path: str) -> dict:
+    """Loads a captured proof screenshot file and returns its base64 data for multimodal agent inspection.
+
+    Args:
+        image_path: Absolute or relative path to the image.
+    """
+    p = Path(image_path).resolve()
+    if not p.exists() or not p.is_file():
+        return {"ok": False, "error": f"Screenshot file not found at {p}"}
+
+    data = p.read_bytes()
+    b64 = base64.b64encode(data).decode("utf-8")
+    return {
+        "ok": True,
+        "path": str(p),
+        "size_bytes": len(data),
+        "format": p.suffix.lstrip("."),
+        "base64": b64
+    }
+
+
+def main():
+    """Run Pigeon MCP server over stdio for local coding agents."""
+    server.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()

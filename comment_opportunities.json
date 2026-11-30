@@ -1,0 +1,102 @@
+{
+  "communities": [
+    "AskReddit",
+    "technology",
+    "webdev"
+  ],
+  "posts_scanned": 105,
+  "posts_upvoted": 3,
+  "threads_read": 3,
+  "opportunities": [
+    {
+      "subreddit": "AskReddit",
+      "title": "People who have been pregnant or given birth: what is the most insane, \u201cnobody ever warns you about this\u201d thing that happened to your body or brain?",
+      "body": "",
+      "author": "venusonvacation",
+      "permalink": "https://www.reddit.com/r/AskReddit/comments/1y7i518/people_who_have_been_pregnant_or_given_birth_what/",
+      "dwell_seconds": 60.3,
+      "comments_sample": [
+        {
+          "author": "tillitugi",
+          "text": "I birthed my first, it was a traumatic and very painful birth, we both almost died. After we were both released from intensive care they handed him to me and I was like\u2026 what is this, this baby was inside me? I don\u2019t know this baby. It was the weirdest feeling. I did not have that \u201cinstant love\u201d tha",
+          "score": 4740
+        },
+        {
+          "author": "lunchbox3",
+          "text": "I felt almost a rage when mine was born. Not to her but to everyone else in the room. I kept semi-shouting \u201cgive me my baby back!\u201d And \u201cno she\u2019s mine!\u201d. Because I couldn\u2019t hold her because I was really poorly and kept passing out and they were trying to stabilise me. They were just doing her checks ",
+          "score": 1462
+        },
+        {
+          "author": "spicy_cthulu",
+          "text": "The rage of protection is wild!!!! My 3rd born i felt like I was going insane. The big kids just wanted to love on the baby and I wanted everyone to STOP TOUCHING the baby!!!! So stressful!",
+          "score": 286
+        },
+        {
+          "author": "teachmetobehuman",
+          "text": "I am almost leaning toward the \"instant love and connection\" part of giving birth being a complete myth, in my honest opinion. We struggled a very long time to get pregnant, and our baby was very much wanted and loved from conception, but when she was born, I had the same experience of being given a",
+          "score": 189
+        }
+      ]
+    },
+    {
+      "subreddit": "technology",
+      "title": "GTA VI unofficial PC port goes ultrawide, reaches 180 FPS with Frame Generation",
+      "body": "",
+      "author": "RenatsMC",
+      "permalink": "https://www.reddit.com/r/technology/comments/1y7nrty/gta_vi_unofficial_pc_port_goes_ultrawide_reaches/",
+      "dwell_seconds": 60.7,
+      "comments_sample": [
+        {
+          "author": "Aadi_880",
+          "text": "Thank you AI for not making any mistakes.",
+          "score": 2336
+        },
+        {
+          "author": "Ooh-Long-6601",
+          "text": "Don't forget to thank whiplash for the encouragement.",
+          "score": 520
+        },
+        {
+          "author": "dervu",
+          "text": "J. K. Simmons approves.",
+          "score": 160
+        },
+        {
+          "author": "KevinPigaChu",
+          "text": "Thank you AI for keep driving the RAM prices up as well, making gaming on PC more inaccessible",
+          "score": 130
+        }
+      ]
+    },
+    {
+      "subreddit": "webdev",
+      "title": "Remade the UI & UX in my free SVG editor.",
+      "body": "This week I've released the version 0.4 of my fully client side, no sign up SVG editor and along that more types of gradients, expanded on the filters editor, better performance, and a complete UI, UX and keybindings remake to make it easier and more intuitive to use for graphics designers which are used to illustrator.\n\nAlong that, improvements to animation export dialog have been made (playback controls for gif, mp4, animated svg, lottie and Sprite sheet) and improvements for performance on PDF imports and illustrator and Figma exports, mousewheel scroll over numeric inputs and sliders to controll them and many small quality of life improvements.\n\nYou can try it here, completely free, no signup, no ads, fully client side.\n\nhttps://tools-4all.com/svg-editor\n\n(to keep GIF size small the colors are quantized and some frames were skipped, hence the GIF might look a little blurry and choppy).\n\nAny feedback, suggestion is welcome.\n\n(I deleted the previous post and uploaded this instead with better wording and GIF, as my English is not perfect).",
+      "author": "FisterMister22",
+      "permalink": "https://www.reddit.com/r/webdev/comments/1y7o1c9/remade_the_ui_ux_in_my_free_svg_editor/",
+      "dwell_seconds": 50.1,
+      "comments_sample": [
+        {
+          "author": "Accurate_Document932",
+          "text": "'fiona exports' you mean Figma, right? Rest reads fine.",
+          "score": 1
+        },
+        {
+          "author": "FisterMister22",
+          "text": "Figma lol my bad, I'll edit now!",
+          "score": 1
+        },
+        {
+          "author": "MxTide",
+          "text": "This look very nice.\nYou need an MCP to make it usable.",
+          "score": -1
+        },
+        {
+          "author": "FisterMister22",
+          "text": "Once I'll release a tauri app I'll implement an mcp, and planning on adding local Ai support via Chrome and Opera built in AI models (the Google nano model if I remember correctly), in browsers where they are supported.\n\nThe scripting api is already in place (you can use it too in edit > automate > ",
+          "score": 2
+        }
+      ]
+    }
+  ]
+}

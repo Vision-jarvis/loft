@@ -118,7 +118,8 @@ def test_logging_sop_full_flow():
 
         # 9. Test Client helper methods
         from pigeon.client import Client
-        c = Client(server="http://testserver", token=owner_token, transport=tc._transport)
+        c = Client(server="http://testserver", token=owner_token)
+        c.http = tc
         cfg_via_client = c.logging_config(tid)
         assert cfg_via_client["config"]["preset"] == "safety_only"
 

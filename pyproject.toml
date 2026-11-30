@@ -23,10 +23,12 @@ server = ["psycopg[binary]>=3.3.9", "boto3>=1.44.12"]
 # The desktop app: client plus the native-window library.
 desktop = ["camoufox[geoip]>=0.5.9", "socksio>=1.0.0", "pywebview>=5"]
 build = ["pyinstaller>=6"]
+mcp = ["mcp>=2.0.0"]
 
 [project.scripts]
 pigeon = "pigeon.cli:entry"
 loft = "pigeon.cli:entry"  # the old command name, kept so existing scripts and muscle memory keep working
+pigeon-mcp = "pigeon.mcp_server:main"
 
 [build-system]
 requires = ["hatchling"]
