@@ -11,7 +11,7 @@ It runs your installed `claude` CLI (so it uses your existing Claude login) with
 
 ## Install (dev)
 ```bash
-ln -s "$PWD" ~/.vscode/extensions/pigeon.pigeon-vscode-0.6.0   # then: Developer: Reload Window
+ln -s "$PWD" ~/.vscode/extensions/pigeon.pigeon-vscode-0.6.1   # then: Developer: Reload Window
 # or: open this folder in VS Code and press F5 (Extension Development Host)
 ```
 Open with **Cmd+Alt+P** (editor, beside Claude Code) or the 🕊 activity-bar icon (sidebar). Both show the same session. The Loft app has to be running: `pigeon app --no-window`.
@@ -22,6 +22,11 @@ Open with **Cmd+Alt+P** (editor, beside Claude Code) or the 🕊 activity-bar ic
 | **Sends** (default) | Everything, including sending DMs, posting comments and publishing posts, but only when you ask for that message or batch. Daily caps, active hours and the team's shared limits still apply. |
 | **Drafts** | Reads and drafts. The send tools aren't registered at all: the server starts with `--no-send`, so it's enforced there, not just asked of Claude. |
 | **Plan** | Lays out a plan and stops. Same `--no-send`. |
+
+## The composer
+- **`@`** opens a picker: the editor's selection and current file, then workspace folders and files (type to filter; ↑↓ and Enter or Tab to pick). Picking one attaches it as context above the box; a folder attaches with a listing of the files in it.
+- **`@browser:`** at the start (or anywhere) of the message lets Claude browse the web for that message. It's plain text in the box: delete it to turn browsing off. The `+` menu and `/web` write it for you.
+- `+` still uploads from the computer, and `/` lists commands.
 
 ## Cards
 Every Pigeon tool has its own card. A card marked **LIVE** acts on Reddit (`send_lead`, `reply_dm`, `reply_engagement`, `post_comment`, `submit_post`, a direct DM/comment with `dry_run` off, or an agent job that sends). **dry run**, **fleet** and **network** badges mark previews, multi-profile calls and proxy checks. The catalog is `media/tools.js`; `tests/test_vscode_tools.py` fails if it and the server's tool list drift apart.

@@ -15,10 +15,27 @@ const http = require('http');
 
 const cfg = () => vscode.workspace.getConfiguration('pigeon');
 const lib = require('./lib');
+const compose = require('./media/compose');
 const { SCOPE_PROMPT, MODE_PROMPT, MODES } = lib;
 
 // Claude runs in its own empty folder so it never sees the user's repo, git status or CLAUDE.md files.
 const RUN_DIR = path.join(os.tmpdir(), 'pigeon-chat');
+
+// A folder attached as context: the files in it (relative, capped), so Claude knows what there is to Read.
+const SKIP_DIRS = new Set(['node_modules', '.git', '.venv', 'dist', '.output', '__pycache__', '.wxt']);
+function folderListing(dir, cap = 80) {
+  const out = [];
+  (function walk(d, rel) {
+    let ents = [];
+    try { ents = fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)); } catch { return; }
+    for (const e of ents) {
+      if (out.length >= cap) return;
+      if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name)) walk(path.join(d, e.name), rel + e.name + '/'); } else out.push(rel + e.name);
+    }
+  })(dir, '');
+  if (out.length >= cap) out.push('… (more files not listed)');
+  return out;
+}
 
 function resolvePigeon(dir) {
   const set = cfg().get('command');
@@ -108,6 +125,7 @@ class Chat {
       prompt += '\n\nAttached by the user:';
       for (const a of atts) {
         if (a.kind === 'file') prompt += `\n- File: ${a.path} (read it with the Read tool)`;
+        else if (a.kind === 'folder') prompt += `\n- Folder: ${a.path} (you cannot list folders; read the files you need with the Read tool). Files in it:\n${folderListing(a.path).map(f => `  ${f}`).join('\n')}`;
         else prompt += `\n- ${a.label}:\n\`\`\`${a.lang || ''}\n${a.text}\n\`\`\``;
       }
     }
@@ -119,7 +137,7 @@ class Chat {
     // Old chats were started in the workspace folder; their Claude sessions only resume from there.
     if (!this.meta.runDir) this.meta.runDir = this.meta.sessionId ? (this.meta.cwd || workspaceDir()) : RUN_DIR;
     fs.mkdirSync(this.meta.runDir, { recursive: true });
-    const attDirs = [...new Set(atts.filter(a => a.kind === 'file').map(a => path.dirname(a.path)))];
+    const attDirs = [...new Set(atts.filter(a => a.kind === 'file' || a.kind === 'folder').map(a => (a.kind === 'folder' ? a.path : path.dirname(a.path))))];
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
       '--mcp-config', mcpConfig, '--strict-mcp-config', // only Pigeon's MCP server, none of the user's others
       '--tools', ['Read', 'ToolSearch'].concat(opts.web ? ['WebSearch', 'WebFetch'] : []).join(','), // no Bash/Edit/Write/Grep...
@@ -243,6 +261,7 @@ class Binding {
     if (m.type === 'ready') { if (chat) this.bind(chat); }
     else if (m.type === 'send') chat?.send(m.text, { attachments: m.attachments, web: m.web });
     else if (m.type === 'setModel') cfg().update('model', m.model || '', vscode.ConfigurationTarget.Global).then(() => this.hub.broadcastState());
+    else if (m.type === 'atQuery') this.hub.atItems(m.q || '').then(items => this.webview.postMessage({ type: 'atItems', seq: m.seq, items }));
     else if (m.type === 'pickFiles') this.hub.pickFiles().then(items => items.length && this.webview.postMessage({ type: 'attach', items }));
     else if (m.type === 'pickContext') this.hub.pickContext().then(items => items.length && this.webview.postMessage({ type: 'attach', items }));
     else if (m.type === 'stop') chat?.stop();
@@ -351,6 +370,29 @@ class Hub {
     const uris = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: 'Attach to Pigeon chat' });
     return (uris || []).map(u => ({ kind: 'file', path: u.fsPath, label: path.basename(u.fsPath) }));
   }
+  // The `@` picker: the editor's selection and file, the web token, then workspace folders and files, ranked for what was typed.
+  async workspaceRels() {
+    if (this._rels && Date.now() - this._rels.at < 20000) return this._rels.list;
+    const files = await vscode.workspace.findFiles('**/*', '**/{node_modules,.git,.venv,dist,.output,__pycache__,.wxt}/**', 5000);
+    const list = files.map(f => vscode.workspace.asRelativePath(f, false));
+    this._rels = { at: Date.now(), list };
+    return list;
+  }
+  async atItems(q) {
+    const items = [], low = q.toLowerCase(), ed = this.lastEditor;
+    if (!q || 'browser'.startsWith(low)) items.push({ kind: 'web', name: 'browser:', dir: 'let Claude browse the web' });
+    if (ed && !ed.document.isClosed && ed.document.uri.scheme === 'file') {
+      const rel = vscode.workspace.asRelativePath(ed.document.uri), sel = ed.selection;
+      if (sel && !sel.isEmpty && (!q || 'selection'.startsWith(low))) items.push({ kind: 'selection', name: 'Current selection', dir: `${rel}:${sel.start.line + 1}-${sel.end.line + 1}`,
+        label: `${path.basename(rel)}:${sel.start.line + 1}-${sel.end.line + 1}`, text: ed.document.getText(sel).slice(0, 20000), lang: ed.document.languageId });
+      if (!q || 'file'.startsWith(low) || 'current'.startsWith(low)) items.push({ kind: 'file', name: path.basename(rel), dir: 'current file', path: ed.document.uri.fsPath, label: path.basename(rel) });
+    }
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (root) for (const it of compose.rankContext(await this.workspaceRels(), q, 60)) {
+      items.push({ ...it, path: path.join(root, it.rel), label: it.kind === 'folder' ? it.name + '/' : it.name });
+    }
+    return items.slice(0, 70);
+  }
   async pickContext() {
     const ed = this.lastEditor; // the webview has focus now, so remember the last real text editor
     const items = [];
@@ -381,7 +423,7 @@ class Hub {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data:; font-src ${webview.cspSource}; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="${u('main.css')}"></head>
-<body><div id="app"></div><script nonce="${nonce}" src="${u('tools.js')}"></script><script nonce="${nonce}" src="${u('main.js')}"></script></body></html>`;
+<body><div id="app"></div><script nonce="${nonce}" src="${u('tools.js')}"></script><script nonce="${nonce}" src="${u('compose.js')}"></script><script nonce="${nonce}" src="${u('main.js')}"></script></body></html>`;
   }
   webviewOptions() { return { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'media')] }; }
 

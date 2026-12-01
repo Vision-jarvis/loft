@@ -43,5 +43,5 @@ def test_the_tools_that_reach_other_people_are_marked_live():
 
 @node
 def test_the_panels_own_node_tests_pass():
-    r = subprocess.run(["node", "--test", "--test-timeout=30000", "test/tools.test.js", "test/fleet.test.js"], cwd=VSCODE, capture_output=True, text=True)
+    r = subprocess.run(["node", "--test", "--test-timeout=30000", "test/tools.test.js", "test/fleet.test.js", "test/compose.test.js"], cwd=VSCODE, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-500:]

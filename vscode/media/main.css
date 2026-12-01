@@ -277,3 +277,9 @@ header .sp{flex:0}
 .ctitle:hover{background:var(--vscode-toolbar-hoverBackground,rgba(255,255,255,.07))}
 .ctin{width:100%;box-sizing:border-box;font:inherit;font-weight:500;color:var(--vscode-foreground);background:var(--vscode-input-background);
   border:1px solid var(--vscode-focusBorder,var(--vscode-panel-border));border-radius:5px;padding:2px 6px;outline:none}
+
+/* the @ picker: full-width list of files and folders above the composer */
+.pop.at{left:12px;right:12px;width:auto;max-height:300px;padding:4px}
+.at-i{padding:7px 10px;gap:12px}
+.at-i .an{flex:0 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.at-i .ad{flex:1;text-align:right;opacity:.45;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:rtl}

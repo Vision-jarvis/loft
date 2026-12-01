@@ -27,7 +27,7 @@
     <div id="histPanel" hidden><input id="histQ" placeholder="Search chats…"><div id="histList"></div></div>
     <div id="stale" hidden>Pigeon was updated. Reload the window to finish. <button>Reload window</button></div>
     <div id="log"></div>
-    <footer><div class="box"><div id="atts"></div><textarea id="in" rows="1" placeholder="Ask Pigeon… e.g. “what's hot in r/webdev?”"></textarea>
+    <footer><div class="box"><div id="atts"></div><textarea id="in" rows="1" placeholder="Ask Pigeon… @ for files and folders, @browser: to browse the web"></textarea>
       <div class="bar">
         <button class="ib" id="plus" title="Attach files, add context, browse the web">${PLUS_SVG}</button>
         <button class="ib" id="slash" title="Commands (type /)">${SLASH_SVG}</button>
@@ -35,7 +35,7 @@
         <button class="mode" id="send"><span class="mi"></span><span class="ml"></span></button>
         <button class="go" id="go" title="Send">↑</button></div></div>
     <div id="modeMenu" hidden></div>
-    <div id="plusMenu" class="pop" hidden></div><div id="slashMenu" class="pop" hidden></div><div id="modelMenu" class="pop" hidden></div></footer>`;
+    <div id="atMenu" class="pop at" hidden></div><div id="plusMenu" class="pop" hidden></div><div id="slashMenu" class="pop" hidden></div><div id="modelMenu" class="pop" hidden></div></footer>`;
   const log = document.getElementById('log'), input = document.getElementById('in'), go = document.getElementById('go');
   let lastFailed = false, running = false, cur = null, working = null, cards = {}, hidden = {};
 
@@ -262,7 +262,7 @@
       if (!running) setWorking(false);
     },
     user(m) { settleOptions(m.text); clearEmpty(); endBot(); stick = true; if (document.getElementById('ctitle').classList.contains('untitled')) setTitle((m.text || '').replace(/\s+/g, ' ').slice(0, 80));
-      const chips = (m.attachments || []).map(a => `<span class="att">${a.kind === 'file' ? '📄' : '✂️'} ${esc(a.label)}</span>`).join('') + (m.web ? '<span class="att">🌐 web</span>' : '');
+      const chips = (m.attachments || []).map(a => `<span class="att">${a.kind === 'file' ? '📄' : a.kind === 'folder' ? '📁' : '✂️'} ${esc(a.label)}</span>`).join('') + (m.web ? '<span class="att">🌐 web</span>' : '');
       setWorking(false); grp = null;
       turn = $('<div class="turn"></div>'); log.appendChild(turn);
       add($(`<div class="uhead"><div class="msg user">${esc(m.text)}${chips ? `<div class="uatts">${chips}</div>` : ''}</div></div>`)); turnStart = Date.now(); verb = 'Thinking'; turnTokens = 0; thinkingNow = false; setWorking(true); },
@@ -345,9 +345,9 @@
   // --- input -------------------------------------------------------------------------------------------------------
   function submit() {
     if (running) return vscode.postMessage({ type: 'stop' });
-    const t = input.value.trim(); if (!t && !attachments.length) return;
+    const { text: t, web } = takeWeb(input.value); if (!t && !attachments.length) return;
     if (t.startsWith('/') && runSlash(t)) return;
-    input.value = ''; input.style.height = 'auto';
+    input.value = ''; input.style.height = 'auto'; closeAt();
     vscode.postMessage({ type: 'send', text: t, attachments, web });
     attachments = []; renderAtts();
   }
@@ -357,9 +357,10 @@
     const b = openOpts.querySelectorAll('.oi')[+e.key - 1]; if (!b) return;
     e.preventDefault(); b.classList.contains('other') ? b._open() : b.click();
   });
-  document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (!menu.hidden) return closeMenu(); if (!histPanel.hidden) return closeHist(); if (running) vscode.postMessage({ type: 'stop' }); });
-  input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } });
-  input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = input.scrollHeight + 'px'; });
+  document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (!atMenu.hidden) return closeAt(); if (!menu.hidden) return closeMenu(); if (!histPanel.hidden) return closeHist(); if (running) vscode.postMessage({ type: 'stop' }); });
+  input.addEventListener('keydown', e => { if (atKey(e)) return; if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } });
+  const grow = () => { input.style.height = 'auto'; input.style.height = input.scrollHeight + 'px'; };
+  input.addEventListener('input', grow);
   document.getElementById('ctitle').onclick = startRename;
   document.getElementById('new').onclick = () => vscode.postMessage({ type: 'newTab' });
 
@@ -463,24 +464,25 @@
 
   // The webview files load fresh from disk, but the extension host only updates on a window reload.
   // If they disagree, say so instead of silently half-working.
-  const UI_VERSION = '0.5.4';
+  const UI_VERSION = '0.6.1';
   const stale = document.getElementById('stale');
   stale.querySelector('button').onclick = () => vscode.postMessage({ type: 'reload' });
 
   // --- composer toolbar: + menu, / commands, model picker -------------------------------------------------------------
-  let attachments = [], web = false;
+  let attachments = [];
+  const { atToken, hasWeb, withWeb, takeWeb, removeToken } = window.PigeonCompose;
+  const attIcon = k => (k === 'file' ? '📄' : k === 'folder' ? '📁' : '✂️');
   const atts = document.getElementById('atts');
-  function renderAtts() {
-    atts.innerHTML = attachments.map((a, i) => `<span class="att">${a.kind === 'file' ? '📄' : '✂️'} ${esc(a.label)}<button data-rm="${i}" title="Remove">×</button></span>`).join('')
-      + (web ? '<span class="att on">🌐 Web browsing<button data-rm="web" title="Turn off">×</button></span>' : '');
+  function renderAtts() { // attachments only: web browsing is the inline @browser: token in the text box
+    atts.innerHTML = attachments.map((a, i) => `<span class="att">${attIcon(a.kind)} ${esc(a.label)}<button data-rm="${i}" title="Remove">×</button></span>`).join('');
     atts.hidden = !atts.innerHTML;
   }
-  atts.onclick = e => { const r = e.target.closest('[data-rm]'); if (!r) return; if (r.dataset.rm === 'web') web = false; else attachments.splice(+r.dataset.rm, 1); renderAtts(); input.focus(); };
+  atts.onclick = e => { const r = e.target.closest('[data-rm]'); if (!r) return; attachments.splice(+r.dataset.rm, 1); renderAtts(); input.focus(); };
   handlers.attach = m => { for (const it of m.items) if (!attachments.some(a => a.label === it.label && a.path === it.path)) attachments.push(it); renderAtts(); input.focus(); };
-  const toggleWeb = () => { web = !web; renderAtts(); input.focus(); };
+  const toggleWeb = () => { input.value = withWeb(input.value, !hasWeb(input.value)); input.focus(); input.setSelectionRange(input.value.length, input.value.length); grow(); };
 
-  const pops = ['plusMenu', 'slashMenu', 'modelMenu'].map(id => document.getElementById(id));
-  const [plusMenu, slashMenu, modelMenu] = pops;
+  const pops = ['plusMenu', 'slashMenu', 'modelMenu', 'atMenu'].map(id => document.getElementById(id));
+  const [plusMenu, slashMenu, modelMenu, atMenu] = pops;
   const closePops = () => pops.forEach(p => { p.hidden = true; });
   function openPop(p, html) { closePops(); closeMenu(); p.innerHTML = html; p.hidden = false; }
   pops.forEach(p => { p.onclick = e => e.stopPropagation(); });
@@ -497,7 +499,7 @@
     if (!plusMenu.hidden) return closePops();
     openPop(plusMenu, `<div class="pi" data-act="files">${picon('upload')}<span>Upload from computer</span></div>
       <div class="pi" data-act="context">${picon('context')}<span>Add context</span></div>
-      <div class="pi" data-act="web">${picon('web')}<span>Browse the web</span>${web ? '<span class="pk">on</span>' : ''}</div>`);
+      <div class="pi" data-act="web">${picon('web')}<span>Browse the web</span>${hasWeb(input.value) ? '<span class="pk">on</span>' : ''}</div>`);
   };
   plusMenu.addEventListener('click', e => {
     const a = e.target.closest('[data-act]')?.dataset.act; if (!a) return;
@@ -506,6 +508,56 @@
     else if (a === 'context') vscode.postMessage({ type: 'pickContext' });
     else toggleWeb();
   });
+
+
+  // --- the @ picker: type @ for files, folders, the editor's selection, or @browser: to let Claude browse the web ------------
+  const AT_ICON = {
+    folder: '<path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/>',
+    file: '<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3M6 8.5c.7-.7 1.3.7 2 0M6 11c.7-.7 1.3.7 2 0"/>',
+    web: PICON.web, selection: '<path d="M3 4h10M3 8h6M3 12h10"/>',
+  };
+  const atIcon = k => `<svg viewBox="0 0 16 16" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">${AT_ICON[k] || AT_ICON.file}</svg>`;
+  let at = { tok: null, items: [], idx: 0, seq: 0, timer: null };
+  const closeAt = () => { clearTimeout(at.timer); at.tok = null; at.items = []; atMenu.hidden = true; };
+  function renderAt() {
+    if (!at.items.length) return closeAt();
+    openPop(atMenu, at.items.map((it, i) => `<div class="pi at-i${i === at.idx ? ' hot' : ''}" data-i="${i}">${atIcon(it.kind)}<span class="an">${esc(it.name)}${it.kind === 'folder' ? '/' : ''}</span><span class="ad">${esc(it.dir || '')}</span></div>`).join(''));
+    atMenu.querySelector('.hot')?.scrollIntoView({ block: 'nearest' });
+  }
+  function updateAt() {
+    const tok = atToken(input.value, input.selectionStart);
+    if (!tok || input.value.startsWith('/')) return closeAt();
+    at.tok = tok; clearTimeout(at.timer);
+    at.timer = setTimeout(() => vscode.postMessage({ type: 'atQuery', q: tok.q, seq: ++at.seq }), 50);
+  }
+  handlers.atItems = m => { if (m.seq !== at.seq || !at.tok) return; at.items = m.items || []; at.idx = 0; renderAt(); };
+  function chooseAt(i) {
+    const it = at.items[i], tok = at.tok; if (!it || !tok) return;
+    closeAt();
+    if (it.kind === 'web') { // becomes the inline @browser: token
+      input.value = input.value.slice(0, tok.start) + '@browser: ' + input.value.slice(tok.end).replace(/^ /, '');
+      input.setSelectionRange(tok.start + 10, tok.start + 10);
+    } else {
+      const r = removeToken(input.value, tok);
+      input.value = r.text; input.setSelectionRange(r.caret, r.caret);
+      const a = it.kind === 'selection' ? { kind: 'snippet', label: it.label, text: it.text, lang: it.lang } : { kind: it.kind, path: it.path, label: it.label };
+      if (!attachments.some(x => x.kind === a.kind && x.path === a.path && x.label === a.label)) attachments.push(a);
+      renderAtts();
+    }
+    input.focus(); grow();
+  }
+  // true when the key was the picker's
+  function atKey(e) {
+    if (atMenu.hidden || !at.items.length) return false;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at.idx = (at.idx + (e.key === 'ArrowDown' ? 1 : -1) + at.items.length) % at.items.length; renderAt(); return true; }
+    if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); chooseAt(at.idx); return true; }
+    return false;
+  }
+  atMenu.addEventListener('mousedown', e => e.preventDefault()); // keep the caret in the text box
+  atMenu.addEventListener('click', e => { const it = e.target.closest('[data-i]'); if (it) chooseAt(+it.dataset.i); });
+  input.addEventListener('input', updateAt);
+  input.addEventListener('click', updateAt);
+  input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) closeAt(); }, 120));
 
   // models: ids from the current Claude family; '' = whatever the claude CLI defaults to
   const MODELS = [['', 'Default', 'Your Claude Code default'], ['claude-opus-5-5', 'Opus 5.5', 'Most capable'], ['claude-sonnet-5-5', 'Sonnet 5.5', 'Fast and capable'],

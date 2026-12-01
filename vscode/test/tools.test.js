@@ -81,3 +81,9 @@ test('the panel prompt carries the orchestrator habits', () => {
     assert.ok(L.SCOPE_PROMPT.includes(w), w);
   assert.ok(!/scout/i.test(L.SCOPE_PROMPT));
 });
+
+test('the webview and the extension agree on the version (else the "reload" banner never goes away)', () => {
+  const fs = require('node:fs');
+  const ui = /const UI_VERSION = '([^']+)'/.exec(fs.readFileSync(__dirname + '/../media/main.js', 'utf8'))[1];
+  assert.equal(ui, require('../package.json').version);
+});
