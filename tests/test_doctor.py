@@ -89,3 +89,18 @@ def test_doctor_checks_the_reply_button_and_the_chat_room_not_just_the_lists(pag
     assert "✗ reply button on a comment  [0 of 3 comments]" in out and "reply_engagement) would fail" in out
     assert "✓ chat composer" in out and "✓ chat messages parse" in out  # only the broken part is named
     assert r["failed"] == 1
+
+
+@needs_browser
+def test_doctor_sees_a_redirect_to_the_login_page_as_logged_out(page, tmp_path):
+    page.seen["break"] = {"loggedout"}  # /chat sends the profile to /login, whose own Log In button is disabled
+    ag = agent_on(page, tmp_path)
+    ag.st.subreddits[0]["name"] = "saas"
+    page.goto("https://www.reddit.com/")
+    r = ops.run_browser_op(ag, "doctor")
+    out = r["out"]
+    chat_part = out[out.index("chat list"):out.index("a chat room") if "a chat room" in out else None]
+    assert "✗ logged in" in chat_part and "[redirected to the login page]" in chat_part, out
+    assert "/login" in chat_part.splitlines()[0]
+    feed_part = out[:out.index("a post")]
+    assert "✓ logged in" in feed_part  # the pages that didn't redirect still pass

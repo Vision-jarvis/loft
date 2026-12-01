@@ -188,6 +188,10 @@ def mock_reddit(r, seen=None):
             {"data": {"author": "dave", "created_utc": time.time()}}, {"data": {"author": "stranger", "created_utc": time.time()}}]}}))
     if path.startswith("/room/"):
         return r.fulfill(content_type="text/html", body=(FIX / "room.html").read_text())
+    if path == "/chat" and "loggedout" in (seen or {}).get("break", set()):  # a logged-out profile is sent to the login page
+        return r.fulfill(status=302, headers={"location": "/login/?dest=https://www.reddit.com/chat"})
+    if path.startswith("/login"):
+        return r.fulfill(content_type="text/html", body="<html><body><h1>Log In</h1><button disabled>Log In</button></body></html>")
     if path == "/chat":
         return r.fulfill(content_type="text/html", body=(FIX / "chat.html").read_text())
     if path.endswith("/submit"):

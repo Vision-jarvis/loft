@@ -431,7 +431,9 @@ function probePage(kind: string) {
   const posts = readPosts();
   const sample: Record<string, unknown> = {};
 
-  add('logged in (no "Log In" button)', findClickables(/^log ?in$/i, '').length === 0);
+  // A page that redirected to the login screen is the clearest sign of all (its own "Log In" button is disabled, so the button test alone passes there)
+  const onLogin = /^\/(login|register)\b/.test(location.pathname);
+  add('logged in (no "Log In" button)', findClickables(/^log ?in$/i, '').length === 0 && !onLogin, onLogin ? 'redirected to the login page' : '');
 
   if (kind === 'feed' || kind === 'post') {
     const raw = deepQueryAll('shreddit-post').length + document.querySelectorAll('.thing.link').length;
