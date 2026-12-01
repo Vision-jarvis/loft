@@ -40,6 +40,8 @@ Pigeon works in its **own Reddit window** (using your session). Keep it open and
 | Visible cursor with curved, eased movement, hover/dwell, ripple on click, on-page Stop button | `lib/page/cursor.ts` |
 | Browse a subreddit, read posts, open threads, read comments | `entrypoints/reddit.content.ts` |
 | ICP profile from your site, subreddit discovery + rules-risk | `lib/brain.ts` |
+| Read threads before replying (gate, understand, grounded draft) | `lib/reader/thread.ts` |
+| Problem map from the ICP, search, read, grade, write, prospect packs | `lib/scout/` |
 | Two-stage lead scoring with a stored reason per lead | `lib/brain.ts` → `scoreItems` |
 | Relevant-only upvotes (capped per session, never double-votes) | `lib/agent.ts` |
 | Template DMs with `{name} {subreddit} {topic}` + `{a\|b\|c}` spintax | `renderTemplate` |
@@ -49,6 +51,37 @@ Pigeon works in its **own Reddit window** (using your session). Keep it open and
 | Page DMer (right-click or button), List DMer (paste usernames), reply check, CSV export | Run / Leads tabs |
 | Governor: daily cap, warm-up ramp, active hours, jittered gaps, auto-pause | `lib/governor.ts` |
 | **SOP warm-up**: upload your own warm-up SOP, get a day-by-day plan, run it | Warm-up tab, `lib/sop/` |
+
+## The reader brain and the scout
+
+Two new parts, both in `lib/`. Neither posts or sends anything: everything they write waits in **Review**.
+
+**Reader brain** (`lib/reader/thread.ts`, run mode *Read & reply*; Autopilot uses it too). It reads before it speaks:
+1. Triage: from the feed it opens the threads you could actually help in (never one read in the last 14 days, never one with 80+ comments), and now and then one out of plain curiosity that it will never reply to.
+2. Deep read in the real tab (`readPost` in the content script): reading time follows the amount of text on screen (~230 wpm for the post, comments skimmed), more scroll passes for bigger threads, the odd scroll back up to re-read, hover and dwell as before. It reports what was really read.
+3. Gate (`gateThread`): no reply if the thread is locked, archived or removed, if you already commented, if it read fewer than 6 comments (or all of them, if fewer exist), skimmed too fast, or the post is over 72h old.
+4. Understand (one model call): what the poster actually needs, what the comments already cover, what nobody has said, the thread's tone, and whether a reply is worth it at all (crisis posts, already-answered threads and promo-hostile rules say no).
+5. Draft (one model call, validated): fills a gap, matches the tone, no product mention. The draft in Review shows "What it read".
+Every draft passes `lib/copy.ts` (lowercase, no dashes or links or emojis, under 400 characters, no invented experience, no product name) or is thrown away.
+
+**Scout** (`lib/scout/`, the Scout tab). Finding people needs no login, so the scout never uses one: it reads public Reddit pages anonymously (`lib/scout/anon.ts`: no cookies, no token, `credentials: 'omit'`) and asks the model. It never opens the Reddit window or moves the cursor. Signed-out reads are limited harder, so it goes slowly (6s between requests), backs off on 429, and stops when Reddit keeps refusing. It does not rotate IPs or spoof a browser.
+1. **Think** (`problems.ts`): ICP in, problem map out: for each problem, who has it, how bad, how a sufferer would *title* a post, what people post while *in* the situation without naming it, tools/competitors/places they mention, where they post, plus patterns that look like a fit but aren't. Edit it: switch problems off.
+2. **Search** (`search.ts`): up to 120 queries, interleaved across problems, sub-scoped first (short site-wide queries bring junk), pain and situation phrases alternating.
+3. **Read** (`grade.ts`): a cheap filter (seen, old, bots, you, already messaged, sellers' boilerplate, cross-posts, one per author) then every survivor is *read* by the model. It labels stated / situation / comment, grades good / maybe / long shot, drops vendors, advice-posts-as-questions, solved problems, slang, crisis and minors, and keeps the concrete details they wrote.
+4. **Mine and expand**: reads the best threads for commenters whose own words show the situation, and asks "how would other people in the same spot phrase this" to search again.
+5. **Write** (`write.ts`): per good/maybe lead, a public comment (post leads only) and a DM that opens with their situation and asks one question; rotated openings; validated and retried once. Also *Write posts*: one value-first post per problem, shaped by the subreddit's rules.
+6. **Where it runs.** Either on the **scout backend** (`backend/server.ts`, recommended) or, if no backend is set in Settings, inside the browser. The pipeline (`lib/scout/pipeline.ts`) is the same code in both. Leads and comment drafts come back to the extension and wait in Review; a lead you already approved or sent is never overwritten.
+7. **Ready to reach out**: leads land as `draft` DMs plus comment drafts. **Export pack** writes one JSON per browser profile (split without overlap); **Import pack** loads one. Nothing arrives pre-approved and nobody already messaged comes back.
+
+### Scout backend
+
+```bash
+SCOUT_TOKEN=<16+ random chars> DEEPSEEK_API_KEY=sk-... npm run scout:backend   # 127.0.0.1:8787
+```
+
+Env: `SCOUT_TOKEN` (required), `DEEPSEEK_API_KEY` (optional if the extension sends its own with each job), `PORT`, `HOST` (default `127.0.0.1`: put TLS and a reverse proxy in front to reach it from the extension), `DEEPSEEK_MODEL`, `SCOUT_USER_AGENT` (default `pigeon-scout/1.0 (+https://trypigeon.in)`), `SCOUT_GAP_MS` (default 6000). In the extension: Settings > Lead finder > address + token > *Test connection*.
+
+API (bearer token on everything except `/healthz`): `POST /v1/scout` `{cfg, product, map, known[], seen[]}` returns `{id}` (409 while another job runs: signed-out reads are limited per IP, so jobs share the budget); `GET /v1/scout/:id` returns `{state, map, leads[], seen[], error?}`; `POST /v1/scout/:id/stop`. The server holds no accounts, posts nothing, keeps jobs for an hour, and logs no usernames or keys.
 
 **Human-like behavior** (`lib/page/persona.ts`, `cursor.ts`, `dom.ts`, `human.ts`) — nothing runs on a fixed rhythm:
 - **Persona per session:** typing speed, typo rate, scroll style (wheel ticks vs trackpad glide), mouse speed, patience. Persisted across page loads, re-rolled after ~45 min, drifts slightly slower over time. *Settings → On-page speed* scales all of it.
@@ -73,7 +106,7 @@ Not covered: weekly limits (only per-day ceilings are enforced), replying to rep
 ## Tests
 
 ```bash
-npm run test:logic     # spintax, DM ramp, active hours, SOP plan validation, Office/zip readers
+npm run test:logic     # spintax, DM ramp, active hours, SOP plan validation, Office/zip readers, copy rules, scout (incl. a full run against a fake Reddit + model), reader gate
 npm run test:e2e       # ~4 min: real Chromium + this extension against a MOCK of Reddit's DOM and a mock DeepSeek
 ```
 

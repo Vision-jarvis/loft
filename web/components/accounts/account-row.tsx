@@ -1,5 +1,5 @@
 "use client";
-import { Check, CircleHelp, Globe, MoreHorizontal, Pencil, Play, Plus, Square, X } from "lucide-react";
+import { Check, CircleHelp, Globe, Link2, MoreHorizontal, Pencil, Play, Plus, Square, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import * as React from "react";
 import { toast } from "sonner";
@@ -52,7 +52,7 @@ function AccountName({ p }: { p: Profile }) {
   return (
     <div className="flex min-w-0 items-center gap-0.5">
       <span className="truncate font-medium">{p.name}</span>
-      {p.access === "edit" && <IconButton icon={Pencil} size="sm" label={`Rename ${p.name}`} onClick={() => { setVal(p.name); setEditing(true); }} className="shrink-0 text-mute md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100" />}
+      {p.access === "edit" && <IconButton icon={Pencil} size="sm" label={`Rename ${p.name}`} onClick={() => { setVal(p.name); setEditing(true); }} className="shrink-0 text-mute" />}
     </div>
   );
 }
@@ -117,6 +117,10 @@ export function AccountRow({ p, mode, setMode, onPigeon, onEdit, onShare, hasRun
     const t = setTimeout(() => setPending(null), 60000);
     return () => clearTimeout(t);
   }, [pending, p.running_here, j, pgState]);
+  const remove = async () => {
+    if (await confirm({ title: `Delete ${p.name}?`, body: "Its browser, cookies and agent data are deleted for the whole team. This can't be undone.", action: "Delete account", danger: true }))
+      act(() => api("DELETE", `/profiles/${p.id}`), `Deleted ${p.name}`);
+  };
   const go = async (kind: NonNullable<typeof pending>, fn: () => Promise<unknown>) => {
     setPending(kind);
     if (!(await act(fn))) setPending(null);
@@ -166,14 +170,12 @@ export function AccountRow({ p, mode, setMode, onPigeon, onEdit, onShare, hasRun
       {/* reddit */}
       <div role="cell" className="mt-2 inline-flex md:mt-0">
         {r.state === "disconnected" && !p.running ? (
-          <button type="button" data-reddit="disconnected" disabled={!!pending}
+          <Button size="sm" data-reddit="disconnected" disabled={!!pending} loading={pending === "open"}
             title={p.running_here ? "Sign in to Reddit in the open browser window" : "Open this account's browser on Reddit's sign-in page"}
             onClick={() => p.running_here ? toast("Sign in to Reddit in the open browser window. It shows as connected once you close it.")
-              : go("open", () => api("POST", `/profiles/${p.id}/run`, { open: "reddit_login" }))}
-            className="inline-flex h-6 max-w-full items-center gap-1 truncate rounded-full border border-bad/30 bg-bad-bg px-2 text-xs font-medium text-bad transition-colors hover:border-bad/60 disabled:opacity-60">
-            <span data-icon="cross" className="grid shrink-0 place-items-center" aria-hidden><X className="size-3.5" /></span>
-            <span className="truncate">{pending === "open" ? "Opening…" : p.running_here ? "Sign in to Reddit" : "Connect Reddit"}</span>
-          </button>
+              : go("open", () => api("POST", `/profiles/${p.id}/run`, { open: "reddit_login" }))}>
+            {pending === "open" ? "Opening…" : <><Link2 aria-hidden /> {p.running_here ? "Sign in to Reddit" : "Connect Reddit"}</>}
+          </Button>
         ) : (
         <span data-reddit={r.state} title={r.title}
           className={cn("inline-flex h-6 max-w-full items-center gap-1 truncate rounded-full px-2 text-xs font-medium",
@@ -218,6 +220,7 @@ export function AccountRow({ p, mode, setMode, onPigeon, onEdit, onShare, hasRun
           <MenuTrigger asChild><IconButton icon={MoreHorizontal} size="sm" label={`More for ${p.name}`} /></MenuTrigger>
           <MenuContent>
             {p.access === "edit" && <><MenuItem onSelect={onEdit}>Edit</MenuItem><MenuItem onSelect={onShare}>Share</MenuItem></>}
+            {p.access === "edit" && <><MenuSeparator /><MenuItem danger disabled={busy} onSelect={remove}>Delete account</MenuItem></>}
             {hasRunners && <MenuItem disabled={busy} onSelect={cloud}>Run on a cloud runner</MenuItem>}
             {p.running && canAdmin && !p.running_here && (
               <><MenuSeparator /><MenuItem danger onSelect={unlock}>Force unlock</MenuItem></>

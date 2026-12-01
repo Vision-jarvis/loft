@@ -28,7 +28,6 @@ mcp = ["mcp>=2.0.0"]
 [project.scripts]
 pigeon = "pigeon.cli:entry"
 loft = "pigeon.cli:entry"  # the old command name, kept so existing scripts and muscle memory keep working
-pigeon-mcp = "pigeon.mcp_server:main"
 
 [build-system]
 requires = ["hatchling"]

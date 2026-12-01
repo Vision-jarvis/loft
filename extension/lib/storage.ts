@@ -1,7 +1,7 @@
 import { contactedAfterClear, migrateSettings, unsentLeadKeys } from './safety';
 import type {
-  AgentState, Daily, Lead, LogLine, Opportunity, PostIdea, Product, Settings, Subreddit, Template,
-  WarmupDaily, WarmupItem, WarmupState,
+  AgentState, Daily, Lead, LogLine, Opportunity, PostIdea, ProblemMap, Product, ReadRecord, ScoutConfig, ScoutState,
+  Settings, Subreddit, Template, WarmupDaily, WarmupItem, WarmupState,
 } from './types';
 
 export const DEFAULT_TEMPLATE: Template = {
@@ -32,6 +32,32 @@ export const DEFAULT_SETTINGS: Settings = {
   aiGuidance: '',
   autoSchedule: false,
   sessionsPerDay: 3,
+  readerComments: true,
+  readerMaxComments: 3,
+  scoutUrl: '',
+  scoutToken: '',
+};
+
+export const DEFAULT_SCOUT_CFG: ScoutConfig = {
+  icp: '',
+  days: 30,
+  maxSearches: 40,
+  maxProspects: 60,
+  mineComments: true,
+  expand: true,
+  writeMessages: true,
+};
+
+export const EMPTY_SCOUT: ScoutState = {
+  running: false,
+  phase: 'idle',
+  startedAt: 0,
+  finishedAt: 0,
+  searches: { done: 0, total: 0 },
+  candidates: 0,
+  read: 0,
+  found: { good: 0, maybe: 0, long: 0 },
+  written: 0,
 };
 
 export const EMPTY_AGENT: AgentState = {
@@ -61,6 +87,11 @@ export interface KV {
   warmupItems: WarmupItem[];
   onboarded: boolean; // first-run checklist finished
   contacted: string[]; // lowercase usernames already DMed. Clearing leads never removes anyone from it.
+  problemMap: ProblemMap | null; // what the scout worked out about the ICP's problems
+  scoutCfg: ScoutConfig;
+  scout: ScoutState;
+  scoutSeen: string[]; // post/comment ids the scout already graded (never graded twice)
+  readLog: ReadRecord[]; // threads the reader brain opened (newest first)
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -81,6 +112,11 @@ const DEFAULTS: KV = {
   warmupItems: [],
   onboarded: false,
   contacted: [],
+  problemMap: null,
+  scoutCfg: DEFAULT_SCOUT_CFG,
+  scout: EMPTY_SCOUT,
+  scoutSeen: [],
+  readLog: [],
 };
 
 export async function get<K extends keyof KV>(key: K): Promise<KV[K]> {

@@ -75,6 +75,22 @@ class LocalProfile:
 EXIT_IP_URLS = ("https://api64.ipify.org", "https://ifconfig.co/ip", "https://icanhazip.com")
 
 
+# Hosts the extension may call from INSIDE the browser that are not Reddit: the model API. Browser traffic goes through the profile's proxy,
+# which is the account's identity, so these are sent direct instead (Playwright's proxy.bypass): a model call isn't Reddit and must not
+# ride the account's proxy, or tie its IP to anything but Reddit. No Reddit page loads from them, so nothing about the page changes.
+DIRECT_HOSTS = (".deepseek.com",)
+
+
+def proxy_bypass(proxy: dict) -> str:
+    """The profile's own bypass list, plus the model hosts, without repeats."""
+    seen: list[str] = []
+    for h in [*(proxy.get("bypass") or "").split(","), *DIRECT_HOSTS]:
+        h = h.strip()
+        if h and h not in seen:
+            seen.append(h)
+    return ",".join(seen)
+
+
 def proxy_url_of(proxy: dict) -> str:
     from urllib.parse import quote
     scheme, rest = proxy["server"].split("://", 1)
@@ -299,6 +315,11 @@ def camoufox_options(info: dict, user_data_dir: Path, headless: bool = False) ->
             opts["fonts"] = fonts  # replaces Camoufox's list (it is an allowlist, not an addition)
     if proxy:
         opts["proxy"] = {k: v for k, v in proxy.items() if k in ("server", "username", "password", "bypass") and v}
+        opts["proxy"]["bypass"] = proxy_bypass(opts["proxy"])
+    else:
+        # No proxy on THIS profile means no proxy: Firefox must not quietly pick up one from the device's network settings. A profile's
+        # proxy is the only proxy its browser uses, and it is set per profile, never taken from the machine.
+        opts["firefox_user_prefs"]["network.proxy.type"] = 0
     return opts
 
 
@@ -485,7 +506,13 @@ def open_profile(client: Client, pid: int, *, headless: bool = False, home: Path
         from camoufox.sync_api import Camoufox
         expect: dict = {}
         opts = prepare_launch(info, local.data, headless, seed=str(pid), log=log, expect=expect)
+        from . import extension
+        if extension.addons():  # every profile loads the Pigeon extension
+            opts["addons"] = extension.addons()
         log(f"launching '{info['name']}'" + (f" via {info['proxy']['server']}" if info.get("proxy") else ""))
+        from .netguard import device_proxy_env
+        if device_proxy_env():  # the browser is not affected: a profile's proxy is set on the profile, never taken from the machine
+            log(f"note: {', '.join(device_proxy_env()[:3])} is set on this machine; Loft ignores it for browsers (only the profile's proxy applies)")
         err: Optional[BaseException] = None
         with Camoufox(**opts) as context:
             context.pigeon_info = info  # type: ignore[attr-defined]
@@ -504,6 +531,8 @@ def open_profile(client: Client, pid: int, *, headless: bool = False, home: Path
             except Exception as e:
                 context.pigeon_audit = []  # type: ignore[attr-defined]
                 log(f"(identity audit skipped: {type(e).__name__}: {str(e)[:80]})")
+            from .reddit_only import install_guard
+            install_guard(context, log)  # after the identity audit (which uses about:blank); from here on, Reddit only
             try:
                 yield context
             except BaseException as e:  # still sync what the session did, then re-raise

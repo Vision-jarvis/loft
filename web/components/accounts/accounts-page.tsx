@@ -179,7 +179,7 @@ export function AccountsPage() {
 
       <AddAccount open={dlg === "add"} onClose={() => setDlg(null)} />
       <EditAccount p={edit} onClose={() => setEdit(null)} />
-      <ShareAccount p={share} onClose={() => setShare(null)} onInvite={() => nav("settings", "members")} />
+      <ShareAccount p={share} onClose={() => setShare(null)} onInvite={() => nav("team", "members")} />
       <PigeonDrawer id={pg} onClose={() => setPg(null)} />
     </>
   );

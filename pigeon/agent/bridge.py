@@ -55,6 +55,8 @@ class Bridge:
         self.page.wait_for_load_state("domcontentloaded")
         if self.page.evaluate("() => !!window.__pigeon"):
             return
+        # Tell the installed extension (if this profile has it) to stand down on this page: two copies would put two cursors on it.
+        self.page.evaluate("() => document.documentElement.setAttribute('data-pigeon-bridge', '1')")
         src = f"(function(){{ ({self._shim})({json.dumps({'pace': self.pace})}); {self._script}\n;}})()"
         self.page.evaluate(src)
 

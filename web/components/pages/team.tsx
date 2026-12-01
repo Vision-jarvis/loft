@@ -4,7 +4,6 @@ import * as React from "react";
 import { toast } from "sonner";
 import { api, apiFile, saveFile } from "@/lib/api";
 import { usePigeon } from "@/lib/store";
-import { osName } from "@/lib/utils";
 import { Callout, Card, EmptyState, PageHead, Pill } from "../ui/bits";
 import { Button, IconButton } from "../ui/button";
 import { useConfirm } from "../ui/confirm";
@@ -165,46 +164,6 @@ export function Security() {
         </form>
       </Modal>
     </>
-  );
-}
-
-export function Templates() {
-  const { s, act, canAdmin } = usePigeon(); const confirm = useConfirm();
-  const [open, setOpen] = React.useState(false);
-  const blank = { name: "", os: s.host_os, canvas: "real", proxy: "", start_url: "", tags: "" };
-  const [f, setF] = React.useState(blank);
-  const save = async () => {
-    const ok = await act(() => api("POST", "/templates", { name: f.name.trim(), os: f.os, canvas: f.canvas, proxy: f.proxy.trim(), start_url: f.start_url.trim(), tags: f.tags.split(",").map((t) => t.trim()).filter(Boolean) }), `Saved ${f.name.trim()}`);
-    if (ok) { setOpen(false); setF(blank); }
-  };
-  const del = async (t: { id: number; name: string }) => {
-    if (await confirm({ title: `Delete the template ${t.name}?`, body: "Accounts made from it keep their settings.", action: "Delete template", danger: true }))
-      act(() => api("DELETE", `/templates/${t.id}`), `Deleted ${t.name}`);
-  };
-  const desc = (x: Record<string, any>) => [osName(x.os), `${x.canvas === "real" ? "real" : "noise"} canvas`, x.proxy ? "proxy" : "", (x.tags || []).join(", ")].filter(Boolean).join(" · ");
-  return (
-    <Section title="Templates" hint="Starting settings for new accounts. Stored encrypted." action={canAdmin && <Button onClick={() => setOpen(true)}>New template</Button>}>
-      <Card>
-        <DataTable cols={["Name", "Settings", { label: "", className: "w-px" }]} empty={<EmptyState compact title="No templates yet" />}
-          rows={(s.templates ?? []).map((t) => [t.name, <span key="d" className="text-mute">{desc(t.settings)}</span>,
-            canAdmin ? <IconButton key="x" size="sm" icon={Trash2} label={`Delete template ${t.name}`} onClick={() => del(t)} /> : null])} />
-      </Card>
-      <Modal open={open} onOpenChange={setOpen} title="New template" description="New accounts can start from these settings.">
-        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save(); }}>
-          <Field label="Name"><Input id="t_name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="EU accounts" /></Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="OS"><Select value={f.os} onChange={(e) => setF({ ...f, os: e.target.value })}>{["windows", "macos", "linux"].map((o) => <option key={o} value={o}>{osName(o)}</option>)}</Select></Field>
-            <Field label="Canvas"><Select value={f.canvas} onChange={(e) => setF({ ...f, canvas: e.target.value })}><option value="real">Real</option><option value="noise">Noise</option></Select></Field>
-          </div>
-          <Field label="Proxy (optional)"><Input value={f.proxy} onChange={(e) => setF({ ...f, proxy: e.target.value })} placeholder="http://user:pass@host:port" /></Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Start page"><Input value={f.start_url} onChange={(e) => setF({ ...f, start_url: e.target.value })} placeholder="https://www.reddit.com/" /></Field>
-            <Field label="Tags (comma separated)"><Input value={f.tags} onChange={(e) => setF({ ...f, tags: e.target.value })} /></Field>
-          </div>
-          <div className="flex justify-end gap-2"><Button type="button" onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" variant="primary" disabled={!f.name.trim()}>Save template</Button></div>
-        </form>
-      </Modal>
-    </Section>
   );
 }
 

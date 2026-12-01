@@ -5,6 +5,7 @@ import { planStatus } from '../../../lib/sop/plan';
 import { DEFAULT_SETTINGS, EMPTY_WARMUP } from '../../../lib/storage';
 import { useStore } from '../../../lib/useStore';
 import type { Settings } from '../../../lib/types';
+import { checkBackend } from '../../../lib/scout/remote';
 import { Field, Notice, Toggle, send } from '../ui';
 
 /** A number box that keeps what you type and only saves valid values (no 0 while the box is empty). */
@@ -60,8 +61,40 @@ export function KeyField({ onDone }: { onDone?: () => void }) {
   );
 }
 
+/** Where the scout runs: a backend of yours (recommended), or inside this browser. Either way it reads Reddit without any login. */
+function ScoutBackend() {
+  const [raw, setS] = useStore('settings', DEFAULT_SETTINGS);
+  const s = { ...DEFAULT_SETTINGS, ...raw }; // settings saved before a key existed don't have it
+  const [res, setRes] = useState<{ kind: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const test = async () => {
+    const url = s.scoutUrl.trim();
+    try {
+      const origin = new URL(url).origin;
+      setRes({ kind: 'info', text: 'Asking permission and checking the backend…' });
+      if (!(await chrome.permissions.request({ origins: [origin + '/*'] }))) throw new Error('Permission to reach that address was denied.');
+      const r = await checkBackend(url, s.scoutToken);
+      setRes({ kind: 'success', text: r.llm ? 'Connected. The backend has its own model key.' : 'Connected. The backend has no model key, so your DeepSeek key from above is sent with each job.' });
+    } catch (e) {
+      setRes({ kind: 'error', text: (e as Error).message });
+    }
+  };
+  return (
+    <div className="card">
+      <h3>Lead finder (Scout)</h3>
+      <div className="mut small mb-8">
+        Finding people only reads public Reddit pages, so it never uses your Reddit login. Leave this empty to run it in this browser (signed out, slower), or point it at your scout backend to run it there.
+      </div>
+      <Field label="Backend address" hint="e.g. https://scout.yourdomain.com"><input type="text" value={s.scoutUrl} onChange={(e) => { setS({ ...s, scoutUrl: e.target.value.trim() }); setRes(null); }} placeholder="(empty = run in this browser)" /></Field>
+      <Field label="Backend token"><input type="password" value={s.scoutToken} onChange={(e) => { setS({ ...s, scoutToken: e.target.value.trim() }); setRes(null); }} /></Field>
+      <button className="btn sm" disabled={!s.scoutUrl.trim() || !s.scoutToken} onClick={test}>Test connection</button>
+      {res && <Notice kind={res.kind}>{res.text}</Notice>}
+    </div>
+  );
+}
+
 export default function SettingsTab() {
-  const [s, setS] = useStore('settings', DEFAULT_SETTINGS);
+  const [raw, setS] = useStore('settings', DEFAULT_SETTINGS);
+  const s = { ...DEFAULT_SETTINGS, ...raw }; // settings saved before a key existed don't have it
   const [w] = useStore('warmup', EMPTY_WARMUP);
   const [wd] = useStore('warmupDaily', null);
   const set = (p: Partial<Settings>) => setS({ ...s, ...p });
@@ -87,6 +120,8 @@ export default function SettingsTab() {
         </Field>
         <Field label="Your Reddit username" hint="So the agent never scores or messages you."><input type="text" value={s.myUsername} onChange={(e) => set({ myUsername: e.target.value.replace(/^u\//i, '').trim() })} /></Field>
       </div>
+
+      <ScoutBackend />
 
       <div className="card">
         <h3>Pacing and safety</h3>
@@ -115,6 +150,8 @@ export default function SettingsTab() {
         <NumField label="Session length (minutes)" value={s.sessionMinutes} min={5} int onSave={save('sessionMinutes')} />
         <Toggle checked={s.upvotes} onChange={(v) => set({ upvotes: v })} label="Upvote relevant posts and comments" hint="Only things the agent actually read and judged relevant." />
         {s.upvotes && <NumField label="Max upvotes per session" value={s.maxUpvotesPerSession} min={0} int onSave={save('maxUpvotesPerSession')} />}
+        <Toggle checked={s.readerComments} onChange={(v) => set({ readerComments: v })} label="Read threads fully and draft replies" hint="After reading a thread it understands what the poster needs and what is already said, then drafts a reply for your approval. Nothing is posted automatically." />
+        {s.readerComments && <NumField label="Max reply drafts per session" value={s.readerMaxComments} min={0} int onSave={save('readerMaxComments')} />}
         <Toggle disabled={planOn} checked={s.autoSchedule} onChange={(v) => set({ autoSchedule: v })} label="Run sessions automatically" hint={planOn ? 'Controlled by your warm-up plan while it runs.' : 'Starts an Autopilot session during active hours. Needs the browser open.'} />
         {s.autoSchedule && !planOn && <NumField label="Sessions per day" value={s.sessionsPerDay} min={1} int onSave={save('sessionsPerDay')} />}
       </div>

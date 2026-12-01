@@ -2,11 +2,14 @@
 import * as store from './storage';
 import { getContacted, getLead, getSettings, isKnown, listLeads, markContacted, patchLead, putLead } from './storage';
 import { WRITTEN_STATUS } from './safety';
-import { draftComment, renderTemplate, scoreItems, writeDm, type ScoreItem, type ScoreResult } from './brain';
+import { renderTemplate, scoreItems, writeDm, type ScoreItem, type ScoreResult } from './brain';
 import { checkDm, inActiveHours, pauseFor, recordDm } from './governor';
+import { engage, rankForComment, readSummary, wanderPick } from './reader/thread';
+import { browserDeps as realDeps } from './scout/browser-deps';
+import { fetchRules } from './sop/compile';
 import { planStatus } from './sop/plan';
 import { commitItem, getWarmup, runWarmup, type Io } from './sop/run';
-import type { AgentState, CommentData, DmResult, Lead, PostData, Product, RunMode, Settings, Subreddit } from './types';
+import type { AgentState, CommentData, DmResult, Lead, PostData, Product, ReadMeta, RunMode, Settings, Subreddit } from './types';
 
 class Stop extends Error {}
 let stopFlag = false;
@@ -210,12 +213,30 @@ async function maybeUpvote(s: Settings, scope: 'post' | 'comment', permalink: st
 }
 
 let oppDrafts = 0;
-async function maybeDraftOpportunity(product: Product, post: PostData, r: ScoreResult) {
-  if (!r.comment_fit || oppDrafts >= 5) return;
+
+async function logRead(post: PostData, meta: ReadMeta | undefined, outcome: 'drafted' | 'skipped' | 'read-only', why: string) {
+  const log = await store.get('readLog');
+  log.unshift({ id: post.id, at: Date.now(), subreddit: post.subreddit, title: post.title.slice(0, 120), seconds: meta?.seconds ?? 0, commentsSeen: meta?.commentsSeen ?? 0, outcome, why: why.slice(0, 200) });
+  await store.set('readLog', log.slice(0, 400));
+}
+
+/**
+ * The reader brain's turn on a thread it has just read: decide whether a reply is worth writing (gate + understanding of what the poster
+ * needs and what is already said), and if so draft one for approval. Never posts.
+ */
+async function considerReply(product: Product, s: Settings, post: PostData, comments: CommentData[], meta: ReadMeta | undefined, commentFit: boolean) {
+  if (!s.readerComments || !commentFit) return logRead(post, meta, 'read-only', commentFit ? 'replies are switched off' : 'not a thread we can help in');
+  if (oppDrafts >= s.readerMaxComments) return logRead(post, meta, 'read-only', 'reached this session\'s comment limit');
   const opps = await store.get('opportunities');
-  if (opps.some((o) => o.id === post.id)) return;
-  const d = await draftComment(product, post);
-  if (!d.comment) return;
+  if (opps.some((o) => o.id === post.id)) return logRead(post, meta, 'skipped', 'already drafted');
+  const rules = await fetchRules(post.subreddit);
+  const e = await engage(
+    realDeps, product, s, post, comments, meta ?? { seconds: 99, commentsSeen: comments.length, commentsTotal: comments.length, words: 999, locked: false, archived: false, removed: false, mine: false }, rules,
+  );
+  if (e.outcome === 'skipped' || !e.comment) {
+    store.log('info', `Read "${post.title.slice(0, 50)}" and passed: ${e.why}`);
+    return logRead(post, meta, 'skipped', e.why);
+  }
   oppDrafts++;
   opps.unshift({
     id: post.id,
@@ -223,16 +244,19 @@ async function maybeDraftOpportunity(product: Product, post: PostData, r: ScoreR
     title: post.title,
     subreddit: post.subreddit,
     author: post.author,
-    draft: d.comment,
-    why: d.why ?? '',
+    draft: e.comment,
+    why: e.why,
     status: 'pending',
     createdAt: Date.now(),
+    read: e.read ? readSummary(e.read) : undefined,
   });
-  await store.set('opportunities', opps.slice(0, 100));
-  store.log('info', `Comment opportunity drafted in r/${post.subreddit}: ${post.title.slice(0, 60)}`);
+  await store.set('opportunities', opps.slice(0, 150));
+  store.log('info', `Reply drafted in r/${post.subreddit} after reading ${meta?.commentsSeen ?? '?'} comments: ${post.title.slice(0, 50)}`);
+  return logRead(post, meta, 'drafted', e.why);
 }
 
-async function visitSubreddit(product: Product, s: Settings, sub: Subreddit) {
+/** focus "leads": the original lead-hunting pass (opens the 2 strongest people). "comments": the reader brain, which opens the threads we could actually help in. */
+async function visitSubreddit(product: Product, s: Settings, sub: Subreddit, focus: 'leads' | 'comments' = 'leads') {
   await upd({ phase: 'browsing', subreddit: sub.name });
   store.log('info', `Browsing r/${sub.name}`);
   await hud(`🕊 Browsing <b>r/${sub.name}</b>`);
@@ -259,20 +283,33 @@ async function visitSubreddit(product: Product, s: Settings, sub: Subreddit) {
     })),
   );
 
-  const ranked = posts
-    .map((p) => ({ p, r: results.get(p.id) }))
-    .filter((x): x is { p: PostData; r: ScoreResult } => !!x.r && x.r.fit >= Math.max(40, s.minFit - 15))
-    .sort((a, b) => b.r.fit - a.r.fit)
-    .slice(0, 2);
+  const recent = await store.get('readLog');
+  const ranked =
+    focus === 'comments'
+      ? rankForComment(posts, results, recent, Date.now(), 4).map((p) => ({ p, r: results.get(p.id)! }))
+      : posts
+          .map((p) => ({ p, r: results.get(p.id) }))
+          .filter((x): x is { p: PostData; r: ScoreResult } => !!x.r && x.r.fit >= Math.max(40, s.minFit - 15))
+          .sort((a, b) => b.r.fit - a.r.fit)
+          .slice(0, 2);
 
-  for (const { p, r } of ranked) {
+  // like a person, sometimes open something just because it looks interesting; read it, never reply
+  const wander = focus === 'comments' ? wanderPick(posts, ranked.map((x) => x.p), recent) : null;
+  const queue: { p: PostData; r: ScoreResult | undefined; wander?: boolean }[] = [...ranked];
+  if (wander) queue.splice(Math.floor(Math.random() * (queue.length + 1)), 0, { p: wander, r: undefined, wander: true });
+
+  for (const { p, r, wander: onlyRead } of queue) {
     check();
-    await upd({ phase: 'reading post' });
+    await upd({ phase: onlyRead ? 'reading (just curious)' : 'reading post' });
     await hud(`🕊 Reading <b>${p.title.slice(0, 40)}…</b>`);
     await clickNav(p.permalink, 'https://www.reddit.com' + p.permalink);
-    const rp = await cmd<{ post: PostData | null; comments: CommentData[] }>({ cmd: 'readPost' }, 240_000);
+    const rp = await cmd<{ post: PostData | null; comments: CommentData[]; meta?: ReadMeta }>({ cmd: 'readPost', deep: s.readerComments || focus === 'comments', me: s.myUsername }, 360_000);
+    const post = rp.post ?? p;
+    if (onlyRead || !r) {
+      await logRead(post, rp.meta, 'read-only', 'read out of curiosity');
+      continue;
+    }
     if (r.fit >= 75) await maybeUpvote(s, 'post', p.permalink);
-    await maybeDraftOpportunity(product, rp.post ?? p, r);
     const cr = await ingest(
       product,
       s,
@@ -281,6 +318,8 @@ async function visitSubreddit(product: Product, s: Settings, sub: Subreddit) {
         text: c.text, postUrl: c.permalink, postTitle: p.title, source: 'browse' as const,
       })),
     );
+    await upd({ phase: 'thinking about a reply' });
+    await considerReply(product, s, post, rp.comments ?? [], rp.meta, r.comment_fit);
     const best = [...cr.entries()].filter(([, v]) => v.fit >= 80 && v.dm_ok).slice(0, 2);
     for (const [id] of best) await maybeUpvote(s, 'comment', id);
   }
@@ -435,7 +474,7 @@ async function runSession(mode: RunMode) {
     const fresh = await store.get('subreddits');
     const sub = pickSubreddit(fresh);
     if (!sub) break;
-    await visitSubreddit(prod, s, sub);
+    await visitSubreddit(prod, s, sub, mode === 'read' ? 'comments' : 'leads');
     if (mode === 'full') {
       const hard = await dmTick(prod, s, 2);
       if (hard && !inActiveHours(s)) break;

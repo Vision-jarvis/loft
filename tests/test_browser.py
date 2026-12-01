@@ -18,7 +18,7 @@ try:
 except Exception:
     HAVE = False
 
-pytestmark = pytest.mark.skipif(not HAVE, reason="Camoufox browser not installed")
+pytestmark = [pytest.mark.skipif(not HAVE, reason="Camoufox browser not installed"), pytest.mark.usefixtures("any_site")]
 
 PROBE = """() => ({ua: navigator.userAgent, platform: navigator.platform, cores: navigator.hardwareConcurrency,
   w: screen.width, h: screen.height, tz: Intl.DateTimeFormat().resolvedOptions().timeZone,

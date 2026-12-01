@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from .compat import default_dir, env
 from .client import Client, PigeonError, load_config, save_config
+from .reddit_only import NotReddit
 
 
 class BadInput(ValueError):
@@ -241,6 +242,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("rotate-key", help="admin: new team key, re-encrypt everything, re-key remaining members")
     sub.add_parser("apikey", help="show the local automation API key (desktop app /v1)")
+    ex_ = sub.add_parser("extension", help="the Pigeon extension every profile loads: status | install")
+    ex_.add_argument("action", nargs="?", default="status", choices=["status", "install"])
+    mc = sub.add_parser("mcp", help="run Pigeon as an MCP server (stdio) so Claude can run profiles and supervise the agent")
+    mc.add_argument("--allow-governor", action="store_true", help="let Claude change the daily cap, active hours and pacing (off by default)")
+    mc.add_argument("--require-proxy", action="store_true", help="refuse to run any job on a profile that isn't confirmed to be on a proxy")
+    mc.add_argument("--no-send", action="store_true", help="leave out every tool that contacts people (send_lead, post_comment, dm/full runs)")
     sub.add_parser("fetch-browser", help="download the Camoufox browser (~1.3 GB)")
     from .agent.cli import register as register_pigeon
     register_pigeon(sub)
@@ -289,6 +296,18 @@ def main(argv=None) -> None:
     if args.cmd == "apikey":
         from .desktop import api_key
         print(api_key())
+        return
+    if args.cmd == "extension":
+        from . import extension
+        st = extension.install() if args.action == "install" else extension.status()
+        print(f"Pigeon extension: {'installed v' + str(st['version']) + ' at ' + st['path'] if st['installed'] else 'NOT installed (run `pigeon extension install`)'}")
+        return
+    if args.cmd == "mcp":
+        try:
+            from .mcp_server import run
+            run(send=not args.no_send, allow_governor=args.allow_governor, require_proxy=args.require_proxy)
+        except ImportError:
+            sys.exit("The MCP server needs its extra:  pip install 'pigeon[mcp]'")
         return
 
     if args.cmd in ("register", "login"):
@@ -375,9 +394,13 @@ def main(argv=None) -> None:
             if not match:
                 raise SystemExit(f"no template named {args.template}")
             base = match[0]["settings"]
+        from . import extension
         from .engine import host_os
+        from .reddit_only import check_start_url
+        extension.require()
         os_name = args.os or base.get("os") or host_os()
         proxy = parse_proxy(args.proxy) if args.proxy else parse_proxy(base.get("proxy"))
+        check_start_url(args.start_url if args.start_url is not None else base.get("start_url", ""))
         p = c.create_profile(tid, name=args.name, os=os_name, proxy=proxy,
                              start_url=args.start_url if args.start_url is not None else base.get("start_url", ""),
                              notes=args.notes, tags=args.tag if args.tag is not None else base.get("tags", []),
@@ -385,8 +408,12 @@ def main(argv=None) -> None:
                              fingerprint=new_fingerprint(os_name))
         print(f"created profile {p['id']}: {p['name']} ({p['os']}, canvas {p['canvas']})")
     elif args.cmd == "bulk":
+        from . import extension
         from .engine import bulk_create
         from .engine import host_os
+        from .reddit_only import check_start_url
+        extension.require()
+        check_start_url(args.start_url)
         ps = bulk_create(c, tid, args.count, name=args.name, os_name=args.os or host_os(), proxies=read_proxies(args.proxies),
                          start_n=args.start, tags=args.tag, start_url=args.start_url)
         print(f"created {len(ps)} profiles: {ps[0]['id']}..{ps[-1]['id']}")
@@ -531,6 +558,9 @@ def entry() -> None:
         print(f"error: {e.detail}", file=sys.stderr)
         sys.exit(1)
     except BadInput as e:
+        print(f"error: {e}", file=sys.stderr)
+        sys.exit(2)
+    except NotReddit as e:
         print(f"error: {e}", file=sys.stderr)
         sys.exit(2)
     except ModuleNotFoundError as e:

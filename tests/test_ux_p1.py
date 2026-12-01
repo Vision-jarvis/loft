@@ -151,9 +151,7 @@ def test_p1_3_glossary_os_names_share_levels_and_mapped_errors(browser):
     api.routes[r"POST /profiles"] = (400, {"detail": "No DeepSeek key: `pigeon agent config --deepseek-key KEY` or set DEEPSEEK_API_KEY."})
     page = open_ui(browser, api)
     page.click("button:has-text('Add account')")
-    page.click("text=Advanced")
-    opts = page.eval_on_selector_all("[role=dialog] select:not(#px_type) >> nth=0 >> option", "os => os.map(o => o.innerText)")
-    assert any(o.startswith("macOS") for o in opts) and any(o.startswith("Windows") for o in opts), opts
+    assert page.locator("[role=dialog] select:not(#px_type)").count() == 0, "no identity options: every account gets its own automatically"
     page.fill("#n_name", "X")
     page.click("#n_go")
     toast = page.wait_for_selector("[data-sonner-toast]")
@@ -177,7 +175,7 @@ def test_p1_4_every_screen_renders_cleanly(browser, width, dark):
     api.routes[r"GET /overview"] = dict(profiles=2, members=1, members_without_key=[], running=[], bytes=0, versions=0, open_invites=0,
                                         key_epoch=1, rotating=False, last_rotation=None, recent=[])
     api.routes[r"GET /audit"] = []
-    for tab in ("accounts", "settings/profile", "settings/members", "settings/templates", "settings/runners", "activity", "overview"):
+    for tab in ("accounts", "settings/profile", "settings/members", "settings/runners", "activity", "overview"):
         page = open_ui(browser, api, width=width, dark=dark, hash=tab)
         page.wait_for_timeout(600)
         over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")

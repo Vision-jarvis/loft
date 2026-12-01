@@ -129,8 +129,9 @@ def request(pid: int, method: str, path: str, body: dict | None = None, *, home:
     if not info:
         raise PigeonError(404, f"profile {pid} is not running on this machine (start it with `pigeon run {pid}`)")
     try:
+        # trust_env=False: the control token and every command go to 127.0.0.1 directly, never to an HTTP_PROXY/ALL_PROXY in the environment
         r = httpx.request(method, f"http://127.0.0.1:{info['port']}{path}", json=body if method != "GET" else None,
-                          headers={"X-Pigeon-Control": info["token"]}, timeout=timeout)
+                          headers={"X-Pigeon-Control": info["token"]}, timeout=timeout, trust_env=False)
     except httpx.HTTPError as e:
         raise PigeonError(502, f"session {pid} did not answer: {e}")
     data = r.json() if r.content else {}

@@ -67,6 +67,11 @@ class Jobs:
     def start(self, key: str, args: list[str]) -> None:
         if key in self.procs and self.procs[key].poll() is None:
             raise HTTPException(409, "already running on this machine")
+        if key.startswith("run-"):  # a browser: the plan's allowance counts the ones running now
+            from . import allowance
+            running = sum(1 for k, q in self.procs.items() if k.startswith("run-") and k != key and q.poll() is None)
+            if (why := allowance.refusal("running", running)):
+                raise HTTPException(403, why)
         p = subprocess.Popen(self_cmd(*args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
                              start_new_session=True)  # own process group: our SIGINT reaches only it
         self.procs[key] = p
@@ -214,8 +219,21 @@ def make_app() -> FastAPI:
         cfg["team"] = tid
         save_config(cfg)
 
+    def reddit_start(url: str | None) -> str:
+        from .reddit_only import check_start_url
+        try:
+            return check_start_url(url)
+        except ValueError as e:
+            raise BadInput(str(e))
+
     def new_profile(c: Client, tid: int, body: NewProfile) -> dict:
+        from . import extension
         from .engine import default_canvas, host_os, new_fingerprint
+        extension.require()  # a profile can't be created before the Pigeon extension is installed
+        from . import allowance
+        if (why := allowance.refusal("profile", len(c.profiles(tid)))):
+            raise HTTPException(403, why)
+        body.start_url = reddit_start(body.start_url)
         os_name = body.os or host_os()
         proxy = parse_proxy(body.proxy or None)
         if proxy and body.proxy_name.strip():
@@ -225,7 +243,13 @@ def make_app() -> FastAPI:
                                 canvas=body.canvas or default_canvas(os_name), fingerprint=new_fingerprint(os_name))
 
     def bulk(c: Client, tid: int, body: BulkIn) -> list:
+        from . import extension
         from .engine import bulk_create
+        extension.require()
+        from . import allowance
+        if (why := allowance.refusal("profile", len(c.profiles(tid)), max(1, body.count))):
+            raise HTTPException(403, why)
+        body.start_url = reddit_start(body.start_url)
         proxies = [parse_proxy(p) for p in body.proxies if p.strip()] or None
         from .engine import default_canvas, host_os
         os_name = body.os or host_os()
@@ -233,6 +257,8 @@ def make_app() -> FastAPI:
                            start_url=body.start_url, canvas=body.canvas or default_canvas(os_name))
 
     def patch(c: Client, pid: int, body: EditProfile) -> dict:
+        if body.start_url is not None:
+            body.start_url = reddit_start(body.start_url)
         f: dict[str, Any] = {k: v for k, v in dict(name=body.name, start_url=body.start_url, notes=body.notes,
                                                    canvas=body.canvas).items() if v is not None}
         if body.tags is not None:
@@ -396,7 +422,10 @@ def make_app() -> FastAPI:
         t = c.create_team(body["name"])
         set_team(t["id"])
         # One browser profile to start with, so first run is "sign in to Reddit", not a form. Only one: more is the user's choice.
-        new_profile(c, t["id"], NewProfile(name="My Reddit account", start_url="https://www.reddit.com/login"))
+        # Without the Pigeon extension no profile can be created yet, so the team starts empty and "Add an account" asks to install it first.
+        from . import extension
+        if not extension.gate_on() or extension.status()["installed"]:
+            new_profile(c, t["id"], NewProfile(name="My Reddit account", start_url="https://www.reddit.com/login"))
         return t
 
     @app.post("/api/team/{tid}")
@@ -441,6 +470,26 @@ def make_app() -> FastAPI:
                 raise HTTPException(400, "That code's key doesn't unlock this team's accounts. Ask for a new invite code.")
         c._store_key(tid, key, epoch)
         return {"team_id": tid, "role": None}
+
+    @app.get("/api/extension")
+    def ext_status():
+        from . import extension
+        return extension.status()
+
+    @app.post("/api/extension/install")
+    def ext_install():
+        from . import extension
+        return extension.install()
+
+    @app.get("/v1/extension")
+    def v1_ext_status():
+        from . import extension
+        return extension.status()
+
+    @app.post("/v1/extension/install")
+    def v1_ext_install():
+        from . import extension
+        return extension.install()
 
     @app.post("/api/profiles")
     def create(body: NewProfile):
@@ -689,6 +738,51 @@ def make_app() -> FastAPI:
         from .engine import import_team
         c = client()
         return import_team(c, team(c), base64.b64decode(body["data"]), body["passphrase"], log=lambda m: None)
+
+    # ------------------------------------------------------------ review: every draft message waiting, across accounts
+    REVIEW_OPS = ("lead_approve", "lead_edit", "lead_skip")  # all the Review page may do to an account's data
+
+    @app.get("/api/review")
+    def review():
+        """Drafts waiting for approval in every account this person can open. An open account is asked directly; a closed one is
+        read from its saved data on this computer. Accounts with no data here yet are named so nothing is silently missing."""
+        from . import engine
+        from .agent.state import STATE_NAME, State
+        c = client()
+        drafts: list[dict] = []
+        not_here: list[str] = []
+        for p in c.profiles(team(c)):
+            pid = p["id"]
+            try:
+                if control.is_live(pid):
+                    rows = control.request(pid, "POST", "/pigeon/op", {"op": "leads_list", "args": {"status": "draft"}}, timeout=10)["leads"]
+                else:
+                    f = engine.PROFILES / str(pid) / "data" / STATE_NAME
+                    if not f.exists():
+                        not_here.append(p["name"])
+                        continue
+                    rows = [l for l in State(f).list_leads() if l["status"] == "draft"]
+            except PigeonError:
+                not_here.append(p["name"])
+                continue
+            drafts += [dict(profile_id=pid, account=p["name"], username=l["username"], subreddit=l.get("subreddit", ""), fit=l.get("fit", 0),
+                            reason=l.get("reason", ""), message=l.get("message", ""), status=l["status"], created_at=l.get("created_at", 0))
+                       for l in rows]
+        drafts.sort(key=lambda d: (-d["fit"], -d["created_at"]))
+        return {"drafts": drafts, "not_here": not_here}
+
+    @app.post("/api/review/{pid}/op")
+    def review_op(pid: int, body: dict):
+        """Approve (optionally with an edit), edit or skip one draft. Works whether or not the account's browser is open."""
+        from . import engine
+        from .agent import ops
+        from .agent.runner import with_state
+        op, args = body.get("op"), body.get("args") or {}
+        if op not in REVIEW_OPS:
+            raise HTTPException(400, "That isn't something Review can do.")
+        if control.is_live(pid):
+            return _session(pid, "POST", "/pigeon/op", {"op": op, "args": args})
+        return with_state(client(), pid, lambda st: ops.run_state_op(ops.Ctx(st), op, args), home=engine.PROFILES)
 
     @app.get("/api/audit")
     def audit(category: Optional[str] = None, profile_id: Optional[int] = None):

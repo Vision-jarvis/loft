@@ -186,6 +186,8 @@ def mock_reddit(r, seen=None):
     if path == "/message/inbox.json":
         return r.fulfill(content_type="application/json", body=json.dumps({"data": {"children": [
             {"data": {"author": "dave", "created_utc": time.time()}}, {"data": {"author": "stranger", "created_utc": time.time()}}]}}))
+    if path.startswith("/room/"):
+        return r.fulfill(content_type="text/html", body=(FIX / "room.html").read_text())
     if path == "/chat":
         return r.fulfill(content_type="text/html", body=(FIX / "chat.html").read_text())
     if path.endswith("/submit"):
@@ -197,6 +199,8 @@ def mock_reddit(r, seen=None):
             seen["users"].append(name)
         f = "profile_ratelimited.html" if name == "ratelimited" else "profile.html"
         html = (FIX / f).read_text().replace("__USER__", name)
+    elif "/comments/" in path and len([x for x in path.split("/") if x]) >= 6:  # a comment's own permalink
+        html = (FIX / "reply.html").read_text()
     elif "/comments/" in path:
         html = (FIX / "post.html").read_text()
     else:

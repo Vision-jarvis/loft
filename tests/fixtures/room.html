@@ -1,0 +1,14 @@
+<!doctype html><html><head><title>mock room</title><style>
+body{font:15px sans-serif;margin:0} #pane{height:300px;overflow-y:auto;border:1px solid #888;padding:8px}
+.msg{width:60%;padding:6px;margin:6px 0;border:1px solid #ccc} .me{margin-left:auto;background:#eef}
+[contenteditable]{border:1px solid #888;min-height:40px;padding:6px;margin:6px}
+</style></head><body><h3>Chat with alice</h3><div id="pane">
+<div class="msg">Hi, saw your post about customers. Quick question: how do you find yours?</div>
+<div class="msg me">Mostly from communities like this one. What are you using?</div>
+<div class="msg">Cold email, but it barely works. Is your thing different?</div>
+<div class="msg me">Different: it reads where people complain and starts the conversation there.</div>
+<div class="msg">Interesting. Does it work for B2B only? What does it cost?</div>
+<div class="msg">Also, how long does setup take?</div>
+</div><div contenteditable="true" id="composer"></div><button>Send</button>
+<script>const p=document.getElementById('pane');for(let i=0;i<8;i++){const d=document.createElement('div');d.className='msg'+(i%2?' me':'');d.textContent='filler '+i;p.insertBefore(d,p.firstChild)}</script>
+</body></html>

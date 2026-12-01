@@ -15,6 +15,10 @@ await ctx.route('https://api.deepseek.com/**', async (route) => {
   let out = {};
   if (sys.includes('qualify Reddit authors')) {
     out = { results: [...usr.matchAll(/\[id=([^\]]+)\] (?:post|comment) by u\/(\S+)/g)].map(([, id, a]) => ({ id, fit: FIT[a] ?? 10, intent: 'asking', reason: `${a} asked for help (mock)`, dm_ok: true, comment_fit: id === '/r/saas/comments/p1/t1/' })) };
+  } else if (sys.includes('just READ a Reddit thread')) {
+    out = { gist: 'founder asks how to find first customers', need: 'a concrete first step', answered: ['talk to people'], gaps: ['how to pick who to talk to'], norms: 'casual, short', worthReplying: true, angle: 'suggest how to pick the first five people', risk: '' };
+  } else if (sys.includes('replying in a thread you have just read')) {
+    out = { comment: 'one thing nobody mentioned is how to pick the first five people. i would start with whoever already complained about it publicly. have you got a list yet?', why: 'fills the gap on who to talk to' };
   } else if (sys.includes('write a Reddit comment') || sys.includes('writes a Reddit comment') || sys.includes('You write a Reddit comment')) {
     out = { comment: 'Mock helpful reply that answers the question.', why: 'they asked directly' };
   }
@@ -59,13 +63,13 @@ lap('highest-fit lead got a rendered, spun template as a draft awaiting approval
 assert.equal(leads.filter((l) => l.status === 'sent').length, 0, 'nothing sent without approval');
 assert.ok(final.stats.scanned >= 3 && final.stats.upvotes >= 1 && final.stats.dms === 0, JSON.stringify(final.stats));
 lap(`stats ${JSON.stringify(final.stats)}`);
-const opps = await get('opportunities'); assert.equal(opps.length, 1); assert.equal(opps[0].status, 'pending');
+const opps = await get('opportunities'); assert.equal(opps.length, 1); assert.equal(opps[0].status, 'pending'); assert.ok(/first five people/.test(opps[0].draft) && /Wants:/.test(opps[0].read), 'draft came from the reader brain and carries what it read');
 lap('drafted 1 comment opportunity, left pending for approval');
 // approve amy's draft, then a DM-only session sends exactly that one and the governor books it
 await sw.evaluate(async () => { const k = 'lead:founder_amy'; const l = (await chrome.storage.local.get(k))[k]; await chrome.storage.local.set({ [k]: { ...l, status: 'ready' } }); });
 await start('dm'); await waitIdle(120000);
 assert.equal((await get('lead:founder_amy')).status, 'sent');
-const daily = await get('daily'); assert.equal(daily.count, 1); assert.ok(daily.nextDmAt > Date.now() + 50000, 'next DM scheduled 60-90s out');
+const daily = await get('daily'); assert.equal(daily.count, 1); assert.ok(daily.nextDmAt > Date.now() + 20000, 'next DM scheduled out by the governor (right-skewed gap, floor 0.7x the min gap)');
 lap('after approval, the DM went out; governor recorded it and scheduled the next one');
 assert.ok(log.some((l) => /DMs held|Waiting|Session finished/.test(l)));
 assert.equal((await ctx.pages()).length >= 1, true);

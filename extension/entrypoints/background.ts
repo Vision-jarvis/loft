@@ -4,11 +4,13 @@ import * as store from '../lib/storage';
 import { resumeDms } from '../lib/governor';
 import { testKey } from '../lib/llm';
 import { redditJson } from '../lib/brain';
+import { postsFromProblems, resumeScout, startScout, stopScout, thinkOnly, writeForQueued } from '../lib/scout/run';
 
 // Firefox has no chrome.sidePanel; its equivalent is sidebarAction (opened from a user gesture such as a click).
 const sidebar = (globalThis as any).browser?.sidebarAction as { open(): Promise<void>; toggle(): Promise<void> } | undefined;
 
 export default defineBackground(() => {
+  resumeScout().catch(() => {});
   chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
   chrome.action.onClicked.addListener(() => { sidebar?.toggle().catch(() => {}); }); // Chrome opens the panel via setPanelBehavior
 
@@ -53,6 +55,11 @@ export default defineBackground(() => {
       case 'dm:resume': return reply(resumeDms().then(() => { store.log('info', 'DMs resumed by you'); }));
       case 'key:test': return reply(testKey(String(msg.key ?? ''), String(msg.model ?? 'deepseek-flash')).then((r) => ({ result: r })));
       case 'reddit:me': return reply(redditJson('/api/me.json').then((j) => ({ name: (j?.data?.name ?? j?.name ?? '') as string })).catch(() => ({ name: '' })));
+      case 'scout:start': return reply(startScout());
+      case 'scout:stop': stopScout(); send({ ok: true }); return;
+      case 'scout:think': return reply(thinkOnly(String(msg.icp ?? '')).then((map) => ({ problems: map.problems.length })));
+      case 'scout:write': return reply(writeForQueued().then((n) => ({ written: n })));
+      case 'scout:posts': return reply(postsFromProblems().then((p) => ({ posts: p.length })));
       case 'page:scan': return reply(scanActivePage(!!msg.skipScoring));
       default: return;
     }

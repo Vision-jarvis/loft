@@ -1,0 +1,63 @@
+// The extension host's own view of the Loft app: runs extension.js against a stubbed `vscode` and a fake local Loft API.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const Module = require('node:module');
+
+const vscodeStub = {
+  workspace: { getConfiguration: () => ({ get: k => (k === 'command' ? process.execPath : undefined) }), workspaceFolders: [] },
+  window: {}, commands: {}, Uri: {}, ConfigurationTarget: {},
+};
+const load = Module._load;
+Module._load = function (req, ...a) { return req === 'vscode' ? vscodeStub : load.call(this, req, ...a); };
+const { Fleet } = require('../extension.js');
+Module._load = load;
+
+function fakeLoft(profiles, status = 200) {
+  const seen = [];
+  const srv = http.createServer((req, res) => {
+    seen.push({ url: req.url, key: req.headers['x-api-key'] });
+    res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(profiles));
+  });
+  return new Promise(ok => srv.listen(0, '127.0.0.1', () => ok({ srv, seen, port: srv.address().port })));
+}
+function fleetAgainst(port) {
+  process.env.PIGEON_APP_PORT = String(port);
+  const sent = [];
+  const f = new Fleet({ broadcastFleet: () => sent.push({ ...f.state }) });
+  f.key = 'k-test'; // skip `pigeon apikey`
+  return { f, sent };
+}
+
+test('reports the app up, how many browsers run, and which run without a proxy', async () => {
+  const { srv, seen, port } = await fakeLoft([
+    { id: 1, running: true, proxy_host: 'gw:80' }, { id: 2, running: true, proxy_host: '' }, { id: 3, running: false }]);
+  try {
+    const { f, sent } = fleetAgainst(port);
+    await f.poll();
+    assert.deepEqual(f.state, { up: true, running: 2, noProxy: 1 });
+    assert.equal(sent.length, 1);
+    assert.deepEqual(seen[0], { url: '/v1/profiles', key: 'k-test' });
+    await f.poll();
+    assert.equal(sent.length, 1, 'no broadcast when nothing changed');
+  } finally { srv.close(); }
+});
+
+test('says the app is off when nothing answers, and recovers', async () => {
+  const dead = http.createServer(); await new Promise(r => dead.listen(0, '127.0.0.1', r));
+  const port = dead.address().port; await new Promise(r => dead.close(r));
+  const { f } = fleetAgainst(port);
+  f.state = { up: true, running: 1, noProxy: 0 };
+  await f.poll();
+  assert.deepEqual(f.state, { up: false, running: 0, noProxy: 0 });
+});
+
+test('a rejected key is forgotten so the next poll fetches a fresh one', async () => {
+  const { srv, port } = await fakeLoft({ detail: 'bad key' }, 401);
+  try {
+    const { f } = fleetAgainst(port);
+    await f.poll();
+    assert.equal(f.state.up, false);
+    assert.equal(f.key, null);
+  } finally { srv.close(); }
+});

@@ -19,7 +19,7 @@ DEFAULT_SETTINGS = dict(
     model="deepseek-flash", my_username="", daily_dm_cap=40, warmup=True, warmup_start=0.0,
     active_start=9, active_end=21, min_gap_sec=60, max_gap_sec=180, pace=1.0, min_fit=70,
     session_minutes=30, upvotes=True, max_upvotes_per_session=10, dm_mode="ai", approve_ai_drafts=True,
-    ai_guidance="", use_team_setup=True, auto_check_replies=True, posts_per_day=1,
+    ai_guidance="", writer="ai", comments_per_day=10, use_team_setup=True, auto_check_replies=True, posts_per_day=1,
     logging_config=dict(DEFAULT_LOGGING_CONFIG),
 )
 DEFAULT_TEMPLATE = ("{Hey|Hi|Hello} {name}, saw your post in r/{subreddit} about {topic}. "
@@ -58,6 +58,7 @@ class State:
         self.leads: dict[str, dict] = d.get("leads", {})
         self.opportunities: list[dict] = d.get("opportunities", [])
         self.post_ideas: list[dict] = d.get("post_ideas", [])
+        self.engagements: list[dict] = d.get("engagements", [])  # what people did TO us: replies to our comments/posts, mentions
         self.posted: list[dict] = d.get("posted", [])  # posts the agent submitted
         self.template_undo: str | None = d.get("template_undo")  # the template before the last AI spin
         self.team_version: int = d.get("team_version", 0)  # the team setup version this account last pulled
@@ -76,7 +77,7 @@ class State:
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(dict(
             settings=self.settings, product=self.product, subreddits=self.subreddits, templates=self.templates,
-            leads=self.leads, opportunities=self.opportunities, post_ideas=self.post_ideas, posted=self.posted,
+            leads=self.leads, opportunities=self.opportunities, engagements=self.engagements, post_ideas=self.post_ideas, posted=self.posted,
             template_undo=self.template_undo, team_version=self.team_version, daily=self.daily, stats=self.stats,
             contacted=self.contacted, log=self.logs[-300:]), indent=1))
         tmp.replace(self.path)
@@ -110,7 +111,7 @@ class State:
     # ---- daily -------------------------------------------------------------------------------
     def get_daily(self) -> dict:
         if self.daily.get("date") != _today():  # new day: counter resets, pauses and spacing carry over
-            self.daily = dict(date=_today(), count=0, posts=0, next_dm_at=self.daily.get("next_dm_at", 0.0),
+            self.daily = dict(date=_today(), count=0, posts=0, comments=0, next_dm_at=self.daily.get("next_dm_at", 0.0),
                               paused_until=self.daily.get("paused_until", 0.0))
             self.save()
         return self.daily

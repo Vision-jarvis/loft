@@ -159,13 +159,17 @@ class Agent:
             return
         if self.central and (self.central.seen("comment", [post["permalink"]]) or post["author"].lower() in self.central.own_usernames()):
             return  # the team already commented in this thread, or it's one of our own accounts' posts
-        d = brain.draft_comment(self._need_llm(), self.st.product, post, self.ctx.team(post["subreddit"]))
-        if not d.get("comment"):
-            return
+        if self.s.get("writer") == "claude":  # finding is ours, writing is Claude's: queue the thread with an empty draft
+            d = {"comment": "", "why": r.get("reason", "")}
+        else:
+            d = brain.draft_comment(self._need_llm(), self.st.product, post, self.ctx.team(post["subreddit"]))
+            if not d.get("comment"):
+                return
         self.opp_drafts += 1
         self.st.opportunities.insert(0, dict(
             id=post["id"], post_url=REDDIT + post["permalink"], title=post["title"], subreddit=post["subreddit"],
-            author=post["author"], draft=d["comment"], why=d.get("why", ""), status="pending", created_at=time.time()))
+            author=post["author"], draft=d["comment"], why=d.get("why", ""), status="pending", created_at=time.time(),
+            snippet=(post.get("body") or "")[:1500]))  # what the post says, for whoever writes the comment
         del self.st.opportunities[100:]
         self.st.save()
         self.st.log("info", f"Comment opportunity drafted in r/{post['subreddit']}: {post['title'][:60]}")
@@ -190,6 +194,8 @@ class Agent:
             self.snap(f"no-posts-{name}")
             return
 
+        if self.s.get("writer") == "claude":
+            return self._browse_like_a_person(name, posts)  # Claude finds and grades; this session just behaves like a person on the sub
         self.b.hud(f"🕊 Reading people in <b>r/{name}</b>…")
         results = self.ingest([dict(id=p["id"], kind="post", author=p["author"], subreddit=p.get("subreddit") or name,
                                     title=p["title"], text=p.get("body") or p["title"], post_url=p["permalink"],
@@ -215,8 +221,22 @@ class Agent:
             for cid in [k for k, v in cr.items() if v.get("fit", 0) >= 80 and v.get("dm_ok")][:2]:
                 self.maybe_upvote("comment", cid, authors.get(cid, ""))
 
+    def _browse_like_a_person(self, name: str, posts: list[dict]) -> None:
+        """Warm-up behaviour without grading: open a couple of posts, read them for a human-length time, sometimes upvote.
+        Nobody is queued and nothing is scored: finding is Claude's job (leads_add / opportunity_add)."""
+        for p in random.sample(posts, min(2, len(posts))):
+            self.b.check()
+            self.b.hud(f"🕊 Reading <b>{p['title'][:40]}…</b>")
+            self.b.click_nav(p["permalink"], REDDIT + p["permalink"])
+            rp = self.b.cmd({"cmd": "readPost"}, 240)
+            self.record("action.read", f"r/{name}: '{p['title'][:60]}' ({rp.get('dwell') or rp.get('seconds') or 30}s)")
+            if random.random() < 0.5:
+                self.maybe_upvote("post", p["permalink"], p["author"])
+
     # ---------------------------------------------------------------- DMs
     def prepare_queued(self, limit: int) -> None:
+        if self.s.get("writer") == "claude":
+            return  # Claude writes the DMs: queued leads wait for lead_edit, they are not written here
         for l in [l for l in self.st.list_leads() if l["status"] == "queued"][:limit]:
             self.b.check()
             try:
@@ -373,7 +393,8 @@ class Agent:
         end = time.time() + (minutes if minutes is not None else s["session_minutes"]) * 60
         self.st.log("info", f"Session started ({mode})")
         try:
-            if s.get("auto_check_replies", True) and any(l["status"] == "sent" for l in self.st.leads.values()):
+            if s.get("auto_check_replies", True) and (any(l["status"] == "sent" for l in self.st.leads.values())
+                                                      or any(o["status"] == "posted" for o in self.st.opportunities)):
                 try:  # who answered since last time: keeps the shared reply record (and the writing context) current
                     self.check_replies()
                 except Stop:
@@ -425,10 +446,50 @@ class Agent:
         self.b.ready()
         self.send_dm(lead)
 
+    def reply_dm(self, username: str, text: str) -> None:
+        """Answer someone who replied to our DM. Only to people who wrote first (status 'replied'), so this can't start a cold
+        conversation. It sits outside the daily cold-DM cap, but never overrides a pause (rate limit, captcha)."""
+        lead = self.st.get_lead(username)
+        if not lead or lead["status"] != "replied":
+            raise RuntimeError("Only people who replied to us can be answered. This one hasn't (check_replies first).")
+        text = (text or "").strip()
+        if not text:
+            raise RuntimeError("The reply is empty.")
+        d = self.st.get_daily()
+        if d["paused_until"] > time.time():
+            raise RuntimeError("Messaging is paused on this account (rate limit or captcha). Not replying.")
+        self.b.ready()
+        u = lead["username"]
+        self.st.log("info", f"Replying to u/{u}")
+        self.b.hud(f"🕊 Replying to <b>u/{u}</b>")
+        self.b.navigate(f"{REDDIT}/user/{u}/")
+        res = self.b.cmd({"cmd": "dm", "text": text}, 240)
+        if not res.get("ok") and res.get("code") == "no-chat-button":
+            self.b.navigate(f"{REDDIT}/message/compose/?to={u}")
+            res = self.b.cmd({"cmd": "dm", "text": text}, 240)
+        if not res.get("ok"):
+            err = res.get("error") or res.get("code")
+            self.st.bump("errors")
+            self.st.log("error", f"Reply to u/{u} failed: {err}")
+            if res.get("code") == "rate-limit":
+                governor.pause_for(self.st, 6 * 3600)
+            elif res.get("code") == "captcha":
+                governor.pause_for(self.st, 24 * 3600)
+            raise RuntimeError(f"Reply not sent: {err}")
+        # back to 'sent': we spoke last, so the next check_replies picks up their next message
+        self.st.patch_lead(u, status="sent", sent_at=time.time(), error=None,
+                           thread=[*(lead.get("thread") or []), {"who": "us", "text": text, "at": time.time()}])
+        self.st.log("ok", f"Replied to u/{u}")
+
     def post_opportunity(self, oid: str) -> None:
         o = next((x for x in self.st.opportunities if x["id"] == oid), None)
         if not o:
             raise RuntimeError("Opportunity not found")
+        if not (o.get("draft") or "").strip():
+            raise RuntimeError("This comment hasn't been written yet: write it with opportunity_edit first.")
+        g = governor.check_comment(self.st)
+        if not g["ok"]:
+            raise RuntimeError(g["reason"])
         claim = None
         if self.central:  # one comment per thread across all our accounts
             try:
@@ -448,6 +509,8 @@ class Agent:
             r = self.b.cmd({"cmd": "postComment", "text": o["draft"]}, 180)
             ok = bool(r.get("ok"))
             o["status"] = "posted" if ok else "failed"
+            if ok:
+                governor.record_comment(self.st)
             self.st.save()
             if not ok:
                 self.snap("comment-failed")
@@ -458,38 +521,194 @@ class Agent:
                 self.central.finish(claim, "done" if ok else "failed", "" if ok else (o.get("error") or "not posted"))
 
     def check_replies(self) -> int:
-        """Mark sent leads as replied. Two independent sources: Reddit's private-message inbox (a documented JSON API,
-        which is where replies to compose-page DMs land) and the chat list (judged by who spoke last, not a badge)."""
-        sent = [l for l in self.st.leads.values() if l["status"] == "sent"]
-        if not sent:
-            return 0
+        """Find everyone who engaged with us, in any form, and keep what they said:
+          * replies to the DMs we sent (private messages and chat): the lead becomes 'replied', and the whole conversation is read;
+          * replies to our comments and posts, and mentions: recorded as engagements, with the comment chain they sit in;
+          * people who wrote to us first: become 'replied' leads, so they can be answered like anyone else.
+        Returns how many new ones there were."""
         self.b.ready()
         self.b.navigate(f"{REDDIT}/chat")
         self.b.wait(3)
-        found: dict[str, str] = {}
-        by_name = {l["username"].lower(): l for l in sent}
-        try:  # 1. private messages
-            for ch in self.b.reddit_json("/message/inbox.json?limit=100")["data"]["children"]:
-                d = ch["data"]
-                lead = by_name.get((d.get("author") or "").lower())
-                if lead and d.get("created_utc", 0) >= (lead.get("sent_at") or 0) - 60:
-                    found[lead["username"]] = "inbox"
+        try:
+            kids = self.b.reddit_json("/message/inbox.json?limit=100")["data"]["children"]
         except Exception:
-            pass  # not available on this account/page; the chat list may still tell us
+            kids = []  # not available on this account/page; the chat list may still tell us
+        new_eng = self._ingest_inbox(kids)
+        sent = [l for l in self.st.leads.values() if l["status"] == "sent"]
+        found: dict[str, str] = {}
+        said: dict[str, str] = {}  # what they wrote (the inbox message body, or the chat room's latest line)
+        by_name = {l["username"].lower(): l for l in sent}
+        for ch in kids:  # 1. private messages
+            d = ch.get("data") or {}
+            lead = by_name.get((d.get("author") or "").lower())
+            if lead and d.get("created_utc", 0) >= (lead.get("sent_at") or 0) - 60:
+                found[lead["username"]] = "inbox"
+                said[lead["username"]] = (d.get("body") or "")[:2000]
         rooms = (self.b.cmd({"cmd": "scanInbox"}, 30) or {}).get("rooms") or []
         for room in rooms:  # 2. chat rooms
             for lead in sent:
                 if lead["username"] not in found and room_replied(room.get("text", ""), room.get("unread", False), lead):
                     found[lead["username"]] = "chat"
+                    said[lead["username"]] = (room.get("text") or "")[:2000]
         for name, via in found.items():
             lead = self.st.get_lead(name)
-            self.st.patch_lead(name, status="replied")
+            self.st.patch_lead(name, status="replied", reply_text=said.get(name, ""), replied_at=time.time(),
+                               thread=[*(lead.get("thread") or []), {"who": "them", "text": said.get(name, ""), "at": time.time()}])
             ops.record_reply(self.ctx, lead)
             self.st.log("ok", f"u/{name} replied ({via})")
-        if not rooms:
+        for name in list(found)[:5]:  # read each new conversation in full, so whoever answers knows exactly how it has gone
+            try:
+                self.read_conversation(name)
+            except Stop:
+                raise
+            except Exception as e:
+                self.st.log("warn", f"Couldn't read the conversation with u/{name}: {e}")
+        if sent and not rooms:
             self.snap("chat-no-rooms")  # nothing parsed from the chat list: empty, or the markup changed
-        self.st.log("info", f"Checked replies: {len(sent)} awaiting, {len(rooms)} chat rooms, {len(found)} new repl{'y' if len(found) == 1 else 'ies'}")
-        return len(found)
+        self.st.log("info", f"Checked replies: {len(sent)} awaiting, {len(rooms)} chat rooms, {len(found)} new repl{'y' if len(found) == 1 else 'ies'}, "
+                            f"{new_eng} new engagement(s)")
+        return len(found) + new_eng
+
+    def _ingest_inbox(self, kids: list[dict]) -> int:
+        """Reddit's inbox lists everything done to us. Comment/post replies and mentions become engagements; a private message
+        from someone we never messaged becomes a 'replied' lead (they wrote first, so they can be answered). Returns the new count."""
+        me = (self.s["my_username"] or "").lower()
+        known = {e["id"] for e in self.st.engagements}
+        new, fetched = 0, 0
+        for ch in kids:
+            d, kind = ch.get("data") or {}, ch.get("kind")
+            author, body = d.get("author") or "", (d.get("body") or "").strip()
+            if not author or author.lower() == me or author.lower() in ("reddit", "automoderator") or not body:
+                continue
+            if kind == "t4":  # a private message
+                if not self.st.get_lead(author) and not self.st.was_contacted(author):
+                    now = time.time()
+                    self.st.put_lead(dict(username=author, subreddit="", post_url="", post_title="(wrote to us first)", snippet=body[:600], fit=0,
+                                          intent="inbound", reason="messaged us first", status="replied", source="inbound", created_at=now,
+                                          reply_text=body[:2000], replied_at=now, thread=[dict(who="them", text=body[:2000], at=now)]))
+                    self.st.log("ok", f"u/{author} wrote to us first")
+                    new += 1
+                continue
+            if kind != "t1":
+                continue
+            eid = d.get("name") or f"t1_{author}_{int(d.get('created_utc', 0))}"
+            if eid in known or d.get("created_utc", 0) < time.time() - 30 * 86400:
+                continue
+            e = dict(id=eid, comment_id=eid, kind=d.get("type") or "comment_reply", author=author, text=body[:2000],
+                     subreddit=d.get("subreddit") or "", title=d.get("link_title") or "",
+                     context_url=(REDDIT + d["context"]) if str(d.get("context", "")).startswith("/") else "",
+                     status="new", created_at=d.get("created_utc") or time.time(), seen_at=time.time())
+            if e["context_url"] and fetched < 10:  # the chain of comments it sits in, so it can be answered knowing the whole exchange
+                fetched += 1
+                try:
+                    e["context"] = self._comment_context(e["context_url"], me)
+                except Exception as err:
+                    self.st.log("warn", f"Couldn't read the thread around u/{author}'s comment: {err}")
+            self.st.engagements.insert(0, e)
+            known.add(eid)
+            new += 1
+            self.st.log("ok", f"u/{author} {e['kind'].replace('_', ' ')} in r/{e['subreddit']}")
+        del self.st.engagements[300:]
+        if new:
+            self.st.save()
+        return new
+
+    def _comment_context(self, context_url: str, me: str) -> dict:
+        """The post and the chain of comments leading to this one (and the replies under it), from Reddit's own JSON."""
+        m = re.search(r"/comments/([^/]+)/[^/]*/([^/?]+)", context_url)
+        if not m:
+            return {}
+        pid, cid = m.group(1), m.group(2)
+        data = self.b.reddit_json(f"/comments/{pid}.json?comment={cid}&context=8&limit=100")
+        post = ((data[0].get("data") or {}).get("children") or [{}])[0].get("data") or {}
+
+        def kids(listing):
+            return [c["data"] for c in ((listing or {}).get("data") or {}).get("children", []) if c.get("kind") == "t1"]
+
+        def path_to(nodes, trail):
+            for n in nodes:
+                here = [*trail, n]
+                if n.get("id") == cid:
+                    return here
+                found = path_to(kids(n.get("replies") or None), here) if n.get("replies") else None
+                if found:
+                    return found
+            return None
+
+        chain = path_to(kids(data[1]), []) or []
+        say = lambda n: dict(author=n.get("author"), text=(n.get("body") or "")[:1200], mine=(n.get("author") or "").lower() == me, id=n.get("id"))
+        target = chain[-1] if chain else {}
+        return dict(post=dict(title=post.get("title"), author=post.get("author"), text=(post.get("selftext") or "")[:1500]),
+                    chain=[say(n) for n in chain], replies=[say(n) for n in kids(target.get("replies") or None)])
+
+    def read_conversation(self, username: str) -> dict:
+        """Read a whole direct conversation: Reddit's private messages with them (from the API) and the chat page, oldest first. Kept
+        on the lead as `conversation`, so whoever writes the next message knows exactly how it has gone and what is still open."""
+        lead = self.st.get_lead(username)
+        if not lead:
+            raise RuntimeError(f"No lead u/{username}.")
+        u, me = lead["username"], (self.s["my_username"] or "").lower()
+        self.b.ready()
+        pm: list[dict] = []
+        try:
+            for ch in self.b.reddit_json("/message/messages.json?limit=100")["data"]["children"]:
+                d = ch.get("data") or {}
+                a, dest = (d.get("author") or "").lower(), (d.get("dest") or "").lower()
+                if u.lower() in (a, dest) and d.get("body"):
+                    pm.append(dict(who="them" if a == u.lower() else "us", text=d["body"][:3000], at=d.get("created_utc"), via="pm"))
+        except Exception:
+            pass  # no private messages API on this page; the chat page below may have it all
+        pm.sort(key=lambda m: m.get("at") or 0)
+        chat: dict = {}
+        self.b.hud(f"🕊 Reading the conversation with <b>u/{u}</b>")
+        try:
+            self.b.navigate(f"{REDDIT}/user/{u}/")
+            opened = self.b.cmd({"cmd": "openChat"}, 120)
+            if opened.get("ok"):
+                chat = self.b.cmd({"cmd": "readChat"}, 180) or {}
+        finally:
+            self.b.hud("")
+        conv = dict(read_at=time.time(), pm=pm, chat=chat.get("messages") or [], chat_ok=bool(chat.get("ok")),
+                    transcript=chat.get("transcript") or "")
+        self.st.patch_lead(u, conversation=conv)
+        self.st.log("info", f"Read the conversation with u/{u}: {len(pm)} private message(s), {len(conv['chat'])} chat message(s)")
+        return conv
+
+    def reply_comment(self, eid: str, text: str) -> None:
+        """Answer a comment that replied to us (or mentioned us), in public, under that comment. Only to something Reddit's own
+        inbox says was done to us, so it can't be used to reach anyone who hasn't engaged. Outside the comment cap, never past a pause."""
+        e = next((x for x in self.st.engagements if x["id"] == eid), None)
+        if not e:
+            raise RuntimeError("No such engagement. List them with engagements.")
+        if e["status"] != "new":
+            raise RuntimeError(f"That one is already {e['status']}.")
+        text = (text or "").strip()
+        if not text:
+            raise RuntimeError("The reply is empty.")
+        if not e.get("context_url"):
+            raise RuntimeError("Reddit gave no link to that comment, so it can't be answered in the thread.")
+        if self.st.get_daily()["paused_until"] > time.time():
+            raise RuntimeError("Messaging is paused on this account (rate limit or captcha). Not replying.")
+        self.b.ready()
+        self.st.log("info", f"Replying to u/{e['author']} in r/{e['subreddit']}")
+        self.b.hud(f"🕊 Replying to <b>u/{e['author']}</b>")
+        self.b.navigate(e["context_url"])
+        res = self.b.cmd({"cmd": "replyToComment", "commentId": e["comment_id"], "text": text}, 180)
+        self.b.hud("")
+        if not res.get("ok"):
+            err = res.get("error") or res.get("code")
+            self.st.bump("errors")
+            self.st.log("error", f"Reply to u/{e['author']} failed: {err}")
+            if res.get("code") == "rate-limit":
+                governor.pause_for(self.st, 6 * 3600)
+            elif res.get("code") == "captcha":
+                governor.pause_for(self.st, 24 * 3600)
+            elif res.get("code") not in ("blocked", "comment-not-found"):
+                self.snap(f"reply-{res.get('code')}")
+            raise RuntimeError(f"Reply not posted: {err}")
+        e.update(status="answered", answer=text, answered_at=time.time())
+        self.st.save()
+        self.st.log("ok", f"Replied to u/{e['author']} in r/{e['subreddit']}")
 
     # ---------------------------------------------------------------- setup + page scan
     def analyze(self, url: str, extra: str = "") -> None:

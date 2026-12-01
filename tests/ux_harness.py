@@ -212,6 +212,22 @@ def open_settings(page, section: str | None = None):
         page.wait_for_function("document.querySelectorAll('[data-settings-section]').length === 1")  # the previous pane lingers for a moment
 
 
+def go(page, name: str):
+    """A sidebar page, one click (inside the menu on phones)."""
+    if page.is_visible("button[aria-label='Menu']"):
+        page.click("button[aria-label='Menu']")
+    page.click(f"nav[aria-label='Pages'] button:has-text('{name}') >> visible=true")
+
+
+def open_team(page, tab: str | None = None):
+    """The Team page: Team in the sidebar (1 click), then a tab (2)."""
+    go(page, "Team")
+    page.wait_for_selector("main h1:text-is('Team')")
+    if tab:
+        page.click(f"main [role=tab]:has-text('{tab}')")
+        page.wait_for_selector(f"main [role=tab][aria-selected=true]:has-text('{tab}')")
+
+
 def close_settings(page):
     page.keyboard.press("Escape")
     page.wait_for_selector(SETTINGS_WIN, state="detached")

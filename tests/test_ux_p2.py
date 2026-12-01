@@ -5,7 +5,7 @@ import time
 import pytest
 
 from tests.test_ux_p0 import desk  # noqa: F401  (fixture)
-from tests.ux_harness import FakeApi, browser, lead, needs_ui, open_drawer, open_ui, profile, state, status, open_settings, SETTINGS_WIN, close_settings  # noqa: F401
+from tests.ux_harness import FakeApi, browser, lead, needs_ui, open_drawer, open_ui, profile, state, status, open_settings, open_team, SETTINGS_WIN, close_settings  # noqa: F401
 
 MEMBERS = [dict(id=1, name="Owner", email="owner@x.io", role="owner"), dict(id=2, name="Bea", email="bea@x.io", role="member")]
 
@@ -53,26 +53,15 @@ def test_p2_1_remove_member_offers_key_rotation(browser):
 
 
 @needs_ui
-def test_p2_1_templates_runners_api_key(browser):  # backup/restore left the dashboard on request (CLI still has them)
+def test_p2_1_runners_api_key(browser):  # backup/restore left the dashboard on request (CLI still has them)
     api = FakeApi(state(members=MEMBERS, templates=[dict(id=7, name="EU accounts", settings=dict(os="windows", canvas="noise", tags=["eu"]))],
                         runners=[dict(id=3, name="Box", url="https://box:4420")]))
     api.routes[r"GET /apikey"] = {"key": "pigeon_supersecretkey123", "base": "http://127.0.0.1:4410/v1"}
     api.routes[r"POST /restore"] = {"profiles": 2, "templates": 1}
     page = open_ui(browser, api, hash="team")
     no_native(page)
-    # templates: new + delete (confirm)
-    open_settings(page, "Templates")
-    page.click("button:text-is('New template')")
-    page.fill("#t_name", "US accounts")
-    page.click("[role=dialog] button:text-is('Save template')")
-    page.wait_for_timeout(300)
-    assert api.called("POST", "/templates")[0]["name"] == "US accounts"
-    page.click("button[aria-label='Delete template EU accounts']")
-    page.click("[role=alertdialog] button:text-is('Delete template')")
-    page.wait_for_timeout(300)
-    assert api.called("DELETE", "/templates/7")
     # runners: add + remove
-    open_settings(page, "Cloud runners")
+    open_team(page, "Cloud runners")
     page.fill("#r_name", "Second")
     page.fill("#r_url", "https://two:4420")
     page.fill("#r_key", "rk")
@@ -101,7 +90,7 @@ def test_p2_1_share_dialog_links_to_invites(browser):
     page.click("button[aria-label='More for Reddit 1']")
     page.click("[role=menuitem]:text-is('Share')")
     page.click("[role=dialog] button:text-is('Invite someone')")
-    page.wait_for_selector(f"{SETTINGS_WIN} [data-settings-section] h2:text-is('Members')")
+    page.wait_for_selector("main [role=tab][aria-selected=true]:has-text('Members')")  # Invite someone goes to the Team page
     page.wait_for_selector("select[aria-label='Role for the invite']")
 
 
@@ -307,8 +296,7 @@ def test_p2_7_mobile_top_bar_and_drawer(browser):
     page = open_ui(browser, api, width=390, height=844)
     head = page.wait_for_selector("header")
     assert head.bounding_box()["height"] <= 64
-    open_settings(page, "Members")  # the team lives in Settings, opened from the account menu (inside the phone menu)
-    close_settings(page)
+    open_team(page, "Members")  # Team is a page in the sidebar (inside the phone menu)
     page.click("button[aria-label='Menu']")
     page.click("#mobile-menu button:has-text('Accounts')")
     open_drawer(page)
@@ -328,5 +316,5 @@ def test_p4_4_no_classic_view_links(browser):
     page.click("button[aria-label='More for Reddit 1']")
     assert "classic" not in page.inner_text("[role=menu]").lower()
     page.keyboard.press("Escape")
-    open_settings(page, "Members")
-    assert page.query_selector("a[href*='legacy']") is None and "classic" not in page.inner_text(SETTINGS_WIN).lower()
+    open_team(page, "Members")
+    assert page.query_selector("a[href*='legacy']") is None and "classic" not in page.inner_text("main").lower()

@@ -1,0 +1,17 @@
+<!doctype html><html><head><title>mock reply</title><style>
+body{font:15px sans-serif;margin:0} shreddit-post,shreddit-comment{display:block;border-bottom:1px solid #ddd;padding:12px;min-height:160px}
+button{padding:8px 12px;margin:4px} [contenteditable]{border:1px solid #888;min-height:40px;padding:6px;margin:6px 0}
+</style></head><body><header><a href="/">Home</a></header>
+<shreddit-post permalink="/r/saas/comments/p1/t1/" post-title="How do I find my first 10 customers?" author="mock_me" subreddit-prefixed-name="r/saas">
+ <div slot="text-body">My own post.</div></shreddit-post>
+<shreddit-comment thingid="t1_c1" permalink="/r/saas/comments/p1/t1/c1/" author="someone_else" depth="0"><div slot="comment">Unrelated comment.</div>
+ <button class="reply">Reply</button><div class="composer" style="display:none"><div contenteditable="true"></div><button class="send">Comment</button></div></shreddit-comment>
+<shreddit-comment thingid="t1_c2" permalink="/r/saas/comments/p1/t1/c2/" author="reader_two" depth="0"><div slot="comment">Thanks! What did you use to find them?</div>
+ <button class="reply">Reply</button><div class="composer" style="display:none"><div contenteditable="true"></div><button class="send">Comment</button></div></shreddit-comment>
+<script>
+window.__log={replies:[]};
+for (const c of document.querySelectorAll('shreddit-comment')) {
+  c.querySelector('.reply').addEventListener('click',()=>{c.querySelector('.composer').style.display='block'});
+  c.querySelector('.send').addEventListener('click',()=>{const ed=c.querySelector('[contenteditable]');window.__log.replies.push({to:c.getAttribute('thingid'),text:ed.innerText.trim()});ed.innerHTML='';});
+}
+</script></body></html>
