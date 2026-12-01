@@ -1,0 +1,193 @@
+{
+  "name": "pigeon-vscode",
+  "displayName": "Pigeon",
+  "description": "Claude Code, wired to Pigeon: run Reddit browser profiles and whole outreach campaigns from a chat panel beside Claude Code. Claude finds the people, writes every message, and Pigeon sends within the account and team limits.",
+  "version": "0.6.0",
+  "publisher": "pigeon",
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "AI",
+    "Chat"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onUri",
+    "onStartupFinished",
+    "onWebviewPanel:pigeon.panel"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "pigeon.open",
+        "title": "Pigeon: Open Chat Beside Editor",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "pigeon.newTab",
+        "title": "Pigeon: New Session",
+        "icon": {
+          "light": "media/pigeon-light.svg",
+          "dark": "media/pigeon-dark.svg"
+        }
+      },
+      {
+        "command": "pigeon.newChat",
+        "title": "Pigeon: New Chat",
+        "icon": "$(add)"
+      },
+      {
+        "command": "pigeon.history",
+        "title": "Pigeon: Chat History…",
+        "icon": "$(history)"
+      },
+      {
+        "command": "pigeon.resume",
+        "title": "Pigeon: Resume Last Chat"
+      },
+      {
+        "command": "pigeon.stop",
+        "title": "Pigeon: Stop Current Run",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "pigeon.stopAgents",
+        "title": "Pigeon: Stop All Agents",
+        "icon": "$(debug-stop)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "pigeon.open",
+        "key": "ctrl+alt+p",
+        "mac": "cmd+alt+p"
+      },
+      {
+        "command": "pigeon.newTab",
+        "key": "ctrl+alt+shift+p",
+        "mac": "cmd+alt+shift+p"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "pigeon",
+          "title": "Pigeon",
+          "icon": "media/pigeon.svg"
+        }
+      ]
+    },
+    "views": {
+      "pigeon": [
+        {
+          "type": "webview",
+          "id": "pigeon.chat",
+          "name": "Chat"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "pigeon.history",
+          "when": "view == pigeon.chat",
+          "group": "navigation@0"
+        },
+        {
+          "command": "pigeon.newChat",
+          "when": "view == pigeon.chat",
+          "group": "navigation@1"
+        },
+        {
+          "command": "pigeon.open",
+          "when": "view == pigeon.chat",
+          "group": "navigation@2"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "pigeon.newTab",
+          "group": "navigation@-100"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Pigeon",
+      "properties": {
+        "pigeon.command": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the `pigeon` executable. Empty = <workspace>/.venv/bin/pigeon, then `pigeon` on PATH."
+        },
+        "pigeon.claudePath": {
+          "type": "string",
+          "default": "claude",
+          "description": "Path to the Claude Code CLI."
+        },
+        "pigeon.allowSend": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let Claude send real comments and DMs. Off = Pigeon MCP starts with --no-send (read and draft only).",
+          "deprecationMessage": "Use pigeon.mode instead."
+        },
+        "pigeon.showThinking": {
+          "type": "boolean",
+          "default": true,
+          "description": "Stream Claude's reasoning summary into the panel (claude --thinking-display summarized)."
+        },
+        "pigeon.model": {
+          "type": "string",
+          "default": "",
+          "description": "Model alias or id passed to claude --model. Empty = your Claude Code default."
+        },
+        "pigeon.permissionMode": {
+          "type": "string",
+          "default": "acceptEdits",
+          "enum": [
+            "default",
+            "acceptEdits",
+            "plan",
+            "bypassPermissions"
+          ],
+          "description": "Claude Code permission mode for non-Pigeon tools. Pigeon's own tools are always pre-approved."
+        },
+        "pigeon.extraArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Extra args appended to the claude command."
+        },
+        "pigeon.mode": {
+          "type": "string",
+          "enum": [
+            "drafts",
+            "plan",
+            "sends"
+          ],
+          "default": "sends",
+          "enumDescriptions": [
+            "Claude reads and drafts; the send tools aren't available and nothing is posted.",
+            "Claude explores and presents a plan; no actions, nothing posted.",
+            "Claude can send DMs, post comments and publish posts, only when you ask for that message or batch. The caps and the team's shared limits still apply."
+          ],
+          "description": "What Claude may do in Pigeon chats. Shift+Tab in the chat box cycles it. Drafts and Plan start the server with --no-send, which it enforces itself."
+        },
+        "pigeon.requireProxy": {
+          "type": "boolean",
+          "default": false,
+          "description": "Refuse to run anything on a profile that isn't confirmed to be on a proxy (starts the server with --require-proxy). Off: Claude checks the proxy and asks you."
+        },
+        "pigeon.maxBrowsers": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "description": "How many Loft browsers may run at once (your plan's allowance). 0 = use the app's value (default 2)."
+        }
+      }
+    }
+  }
+}

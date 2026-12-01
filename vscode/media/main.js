@@ -1,0 +1,585 @@
+(function () {
+  const vscode = acquireVsCodeApi();
+  const $ = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstChild; };
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+
+  const BASE = document.currentScript.src;
+  const MASCOT = { idle: 'standing.png', working: 'scooter.png', reading: 'emote-1.png', happy: 'emote-2.png', delivering: 'emote-3.png', tired: 'emote-4.png', done: 'emote-5.png', alarmed: 'emote-6.png' };
+  const mascotUrl = k => new URL(MASCOT[k] || MASCOT.idle, BASE).href;
+  const pigeonImg = (h, id) => `<img ${id ? `id="${id}" ` : ''}src="${mascotUrl('idle')}" height="${h}" alt="Pigeon" style="height:${h}px;width:auto">`;
+  let mascotTimer = null, mascotState = 'idle';
+  function mascot(state, resetMs) {
+    mascotState = state; clearTimeout(mascotTimer);
+    document.querySelectorAll('img[data-mascot],#hmas').forEach(i => { i.src = mascotUrl(state); });
+    if (resetMs) mascotTimer = setTimeout(() => mascot(running ? 'working' : 'idle'), resetMs);
+  }
+
+  const PLUS_SVG = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>';
+  const SLASH_SVG = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M9.6 5L6.4 11"/></svg>';
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <header><span class="ctitle untitled" id="ctitle" title="Click to rename">Untitled</span><span class="sp"></span>
+      <span class="chip" id="fleet" hidden></span>
+      <span class="chip bad" id="conn" hidden></span>
+      <button class="ib" id="hist" title="Chat history"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg></button>
+      <button class="ib" id="new" title="New chat (opens a new tab)"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M8 3v10M3 8h10"/></svg></button></header>
+    <div id="histPanel" hidden><input id="histQ" placeholder="Search chats…"><div id="histList"></div></div>
+    <div id="stale" hidden>Pigeon was updated. Reload the window to finish. <button>Reload window</button></div>
+    <div id="log"></div>
+    <footer><div class="box"><div id="atts"></div><textarea id="in" rows="1" placeholder="Ask Pigeon… e.g. “what's hot in r/webdev?”"></textarea>
+      <div class="bar">
+        <button class="ib" id="plus" title="Attach files, add context, browse the web">${PLUS_SVG}</button>
+        <button class="ib" id="slash" title="Commands (type /)">${SLASH_SVG}</button>
+        <button class="model" id="model" title="Switch model"></button><span class="sp"></span>
+        <button class="mode" id="send"><span class="mi"></span><span class="ml"></span></button>
+        <button class="go" id="go" title="Send">↑</button></div></div>
+    <div id="modeMenu" hidden></div>
+    <div id="plusMenu" class="pop" hidden></div><div id="slashMenu" class="pop" hidden></div><div id="modelMenu" class="pop" hidden></div></footer>`;
+  const log = document.getElementById('log'), input = document.getElementById('in'), go = document.getElementById('go');
+  let lastFailed = false, running = false, cur = null, working = null, cards = {}, hidden = {};
+
+  // --- tool presentation -------------------------------------------------------------------------------------------
+  // every tool's icon, title and LIVE rule come from tools.js (also what the node tests and the server-drift test read)
+  const { present, arg: catalogArg, isLive } = window.PigeonTools;
+  const pretty = n => n.replace(/^mcp__pigeon__/, '').replace(/_/g, ' ');
+  function fmtInput(i) { try { return JSON.stringify(i, null, 2); } catch { return String(i); } }
+  // Claude Code style: a short argument next to the tool name, and the real input (not JSON) in the IN block.
+  const base = f => String(f || '').split('/').pop();
+  function toolArg(name, i = {}) {
+    if (name === 'Read') return base(i.file_path);
+    if (name === 'Bash') return i.description || String(i.command || '').split('\n')[0];
+    if (name === 'WebSearch') return i.query || '';
+    if (name === 'WebFetch') { try { return new URL(i.url).host; } catch { return i.url || ''; } }
+    if (name === 'Glob' || name === 'Grep') return i.pattern || '';
+    return catalogArg(name, i);
+  }
+  function toolIn(name, i = {}) {
+    if (name === 'Bash') return i.command || '';
+    if (name === 'Read') return i.file_path || '';
+    if (name === 'WebSearch') return i.query || '';
+    if (name === 'WebFetch') return i.url || '';
+    return Object.keys(i).length ? fmtInput(i) : '';
+  }
+
+  // --- tiny markdown -----------------------------------------------------------------------------------------------
+  // Decision options: Claude ends a message with <options question="…">- label | detail</options>; we render buttons.
+  const OPT_RE = /<options(?:\s+question="([^"]*)")?\s*>([\s\S]*?)<\/options>/i;
+  function splitOptions(src) {
+    const m = src.match(OPT_RE);
+    if (!m) return { body: src.replace(/<options[\s\S]*$/i, '').trimEnd(), opts: null }; // hide a half-streamed block
+    const items = m[2].split('\n').map(l => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim()).filter(Boolean).map(l => {
+      const [label, ...rest] = l.split(/\s+[|—–]\s+|\s+-\s+/);
+      return { label: label.replace(/\*\*/g, '').trim(), detail: rest.join(' — ').trim() };
+    }).filter(o => o.label).slice(0, 6);
+    return { body: src.replace(OPT_RE, '').trimEnd(), opts: items.length ? { q: (m[1] || '').trim(), items } : null };
+  }
+  let openOpts = null; // the latest unanswered options card
+  function renderOptions(o) {
+    const el = $(`<div class="opts tline">${o.q ? `<div class="oq">${esc(o.q)}</div>` : ''}
+      ${o.items.map((it, i) => `<button class="oi" data-label="${esc(it.label)}"><span class="on">${i + 1}</span><span class="ot"><b>${esc(it.label)}</b>${it.detail ? `<small>${esc(it.detail)}</small>` : ''}</span></button>`).join('')}
+      <div class="oi other" role="button" tabindex="0"><span class="on">${o.items.length + 1}</span><span class="ot"><b>Something else…</b><small>Type your own answer</small>
+        <input class="oin" type="text" placeholder="Type your answer, then Enter" hidden></span></div></div>`);
+    el._q = o.q;
+    const other = el.querySelector('.other'), oin = other.querySelector('.oin');
+    const closeOther = () => { other.classList.remove('editing'); oin.hidden = true; oin.value = ''; };
+    other._open = () => { other.classList.add('editing'); oin.hidden = false; oin.focus(); };
+    el.addEventListener('click', e => {
+      if (el.classList.contains('done') || running || e.target === oin) return;
+      const b = e.target.closest('.oi'); if (!b) return;
+      if (b === other) { other._open(); return; }
+      vscode.postMessage({ type: 'send', text: b.dataset.label, attachments: [], web: false });
+    });
+    oin.addEventListener('keydown', e => {
+      e.stopPropagation(); // keep digits and Enter out of the global shortcuts
+      if (e.key === 'Escape') { e.preventDefault(); closeOther(); input.focus(); }
+      else if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        const t = oin.value.trim(); if (!t || running) return;
+        vscode.postMessage({ type: 'send', text: t, attachments: [], web: false });
+      }
+    });
+    return el;
+  }
+  function settleOptions(answer) {
+    if (!openOpts) return;
+    const el = openOpts; openOpts = null;
+    // Fold the answered card into one line: the question and what was chosen.
+    const label = [...el.querySelectorAll('.oi[data-label]')].find(b => b.dataset.label === answer)?.dataset.label || answer;
+    const CHECK = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>';
+    el.className = 'opts tline answered';
+    el.innerHTML = `${el._q ? `<span class="aq">${esc(el._q)}</span>` : '<span class="aq">You chose</span>'}<span class="aa">${CHECK}${esc(label || 'Answered')}</span>`;
+  }
+
+
+  // Markdown subset: fenced code, paragraphs, - and 1. lists, headings, rules, **bold**, *italic*, `code`, r/ and u/ mentions.
+  function md(src) {
+    const inl = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+      .replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s).,;:!?]|$)/g, '$1<i>$2</i>');
+    function block(text) {
+      const out = []; let para = [], list = null, kind = '';
+      const flushP = () => { if (para.length) { out.push(`<p>${para.map(inl).join('<br>')}</p>`); para = []; } };
+      const flushL = () => { if (list) { out.push(`<${kind}>${list.map(x => `<li>${inl(x)}</li>`).join('')}</${kind}>`); list = null; } };
+      for (const line of text.split('\n')) {
+        let m;
+        if (!line.trim()) { flushP(); flushL(); }
+        else if ((m = line.match(/^\s*[-*•] +(.*)/))) { flushP(); if (kind !== 'ul') flushL(); kind = 'ul'; (list = list || []).push(m[1]); }
+        else if ((m = line.match(/^\s*\d+[.)] +(.*)/))) { flushP(); if (kind !== 'ol') flushL(); kind = 'ol'; (list = list || []).push(m[1]); }
+        else if ((m = line.match(/^#{1,6} +(.*)/))) { flushP(); flushL(); out.push(`<h4>${inl(m[1])}</h4>`); }
+        else if (/^\s*([-*_])\1{2,}\s*$/.test(line)) { flushP(); flushL(); out.push('<hr>'); }
+        else if (list && /^\s{2,}\S/.test(line)) list[list.length - 1] += ' ' + line.trim(); // wrapped list item
+        else { flushL(); para.push(line); }
+      }
+      flushP(); flushL();
+      return out.join('');
+    }
+    return src.split(/```(?:[\w-]*)\n?([\s\S]*?)(?:```|$)/g)
+      .map((p, i) => i % 2 ? `<pre><code>${esc(p.replace(/\n$/, ''))}</code></pre>` : block(p)).join('');
+  }
+
+  // --- rendering ---------------------------------------------------------------------------------------------------
+  // Follow new output only while the reader is at the bottom. Any upward scroll (wheel, trackpad, keys, scrollbar)
+  // releases it; scrolling back to the bottom re-attaches. Sending a message re-attaches too.
+  let stick = true, lastTop = 0;
+  const scroll = () => { log.scrollTop = log.scrollHeight; lastTop = log.scrollTop; };
+  const nearBottom = () => stick;
+  log.addEventListener('wheel', e => { if (e.deltaY < 0) stick = false; }, { passive: true });
+  log.addEventListener('scroll', () => {
+    const gap = log.scrollHeight - log.scrollTop - log.clientHeight;
+    if (log.scrollTop < lastTop - 1) stick = false;
+    if (gap < 6) stick = true;
+    lastTop = log.scrollTop;
+  });
+  // Each user message starts a turn; everything until the next message goes inside it, so the message can stay
+  // pinned to the top while you read its reply (like Claude Code) and hand over to the next one.
+  let turn = null, grp = null;
+  // Consecutive thinking + tool calls collapse into one activity row ("Read 4 files, ran 7 commands, thought 14s").
+  // The active group stays open so the work is visible live; it folds up as soon as the reply starts.
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  function inGroup(el) {
+    if (!grp) {
+      grp = add($('<details class="acts tline" open><summary><span class="as"></span><span class="chev">›</span></summary><div class="al"></div></details>'));
+    }
+    grp.querySelector('.al').appendChild(el);
+    updGroup(grp);
+    if (nearBottom()) scroll();
+    return el;
+  }
+  function updGroup(g) {
+    if (!g) return;
+    let ms = 0, read = 0, bash = 0, web = 0, pig = 0, other = 0, failed = 0;
+    for (const it of g.querySelector('.al').children) {
+      if (it.classList.contains('thought')) ms += it._ms || 0;
+      else if (it._tool) {
+        const n = it._tool;
+        if (n === 'Read') read++; else if (n === 'Bash') bash++; else if (n === 'WebSearch' || n === 'WebFetch') web++;
+        else if (n.startsWith('mcp__pigeon__')) pig++; else other++;
+        if (it.classList.contains('error')) failed++;
+      }
+    }
+    const parts = [];
+    if (pig) parts.push(plural(pig, 'Pigeon step'));
+    if (read) parts.push(`read ${plural(read, 'file')}`);
+    if (bash) parts.push(`ran ${plural(bash, 'command')}`);
+    if (web) parts.push(`searched the web${web > 1 ? ` ${web}×` : ''}`);
+    if (other) parts.push(`used ${plural(other, 'tool')}`);
+    if (ms) parts.push(parts.length ? `thought ${fmtDur(ms)}` : `Thought for ${fmtDur(ms)}`);
+    let t = parts.join(', ') || 'Working';
+    t = t.charAt(0).toUpperCase() + t.slice(1);
+    g.querySelector('.as').innerHTML = esc(t) + (failed ? ` <span class="afail">· ${failed} failed</span>` : '');
+    g.classList.toggle('failed', !!failed);
+  }
+  function closeGroup() { if (grp) { grp.open = false; grp = null; } }
+  function add(el) {
+    const nb = nearBottom(), parent = turn || log;
+    if (working && el !== working && working.parentNode === parent) parent.insertBefore(el, working); else parent.appendChild(el);
+    if (nb) scroll(); return el;
+  }
+  function clearEmpty() { log.querySelector('.empty')?.remove(); }
+  function showEmpty() {
+    const sug = ['What\'s hot in r/webdev right now?', 'Check the status of my browser profile', 'Read this thread and draft a reply: <url>'];
+    const e = add($(`<div class="empty"><div class="big"><span class="pg bob">${pigeonImg(150)}</span></div><h1 class="hero">Pigeon</h1><div class="sug">${sug.map(s => `<button>${esc(s)}</button>`).join('')}</div></div>`));
+    e.querySelectorAll('button').forEach((b, i) => b.onclick = () => { input.value = sug[i]; input.focus(); });
+  }
+  // Claude Code-style spinner: cycling glyph, rotating verb, elapsed time for the whole turn.
+  const GLYPHS = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢'];
+  const VERBS = ['Thinking', 'Cogitating', 'Combobulating', 'Pondering', 'Ruminating', 'Percolating', 'Noodling', 'Mulling',
+    'Brewing', 'Conjuring', 'Musing', 'Wrangling', 'Schlepping', 'Discombobulating', 'Contemplating', 'Deliberating',
+    'Simmering', 'Marinating', 'Puzzling', 'Spelunking', 'Cooing', 'Pecking', 'Fluttering', 'Homing', 'Flapping', 'Strutting'];
+  let turnStart = Date.now(), spinTimer = null, verbTimer = null, verb = 'Thinking', turnTokens = 0, thinkingNow = false, curThink = null, lastThought = null;
+  const PAST = ['Brewed', 'Cooked', 'Baked', 'Churned', 'Crunched', 'Simmered', 'Marinated', 'Noodled', 'Pondered', 'Flew'];
+  const fmtTok = n => n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
+  const fmtDur = ms => { const t = Math.max(1, Math.round(ms / 1000)); return t < 60 ? `${t}s` : `${Math.floor(t / 60)}m ${t % 60}s`; };
+  const pickVerb = () => { let v; do { v = VERBS[Math.floor(Math.random() * VERBS.length)]; } while (v === verb); verb = v; };
+  function paintSpinner() {
+    if (!working) return;
+    const secs = Math.floor((Date.now() - turnStart) / 1000);
+    working.querySelector('.v').textContent = verb + '…';
+    working.querySelector('.t').textContent = `(${fmtDur(Date.now() - turnStart)}${turnTokens ? ` · ↓ ${fmtTok(turnTokens)} tokens` : ''}${thinkingNow ? ' · thinking' : ''} · esc to interrupt)`;
+  }
+  function setWorking(on) {
+    if (on && working) return;
+    clearInterval(spinTimer); clearInterval(verbTimer); spinTimer = verbTimer = null;
+    working?.remove(); working = null;
+    if (!on) return;
+    working = $('<div class="working tline"><span class="g">✻</span><span class="v"></span><span class="t"></span></div>');
+    add(working);
+    let i = 0;
+    spinTimer = setInterval(() => { if (working) working.querySelector('.g').textContent = GLYPHS[i++ % GLYPHS.length]; paintSpinner(); }, 120);
+    verbTimer = setInterval(() => { pickVerb(); paintSpinner(); }, 3500);
+    paintSpinner();
+  }
+  function endBot() { cur = null; }
+
+  // Click the chat name to rename it (Enter saves, Esc cancels).
+  function startRename() {
+    const el = document.getElementById('ctitle');
+    if (el.querySelector('input')) return;
+    const old = el.classList.contains('untitled') ? '' : el.textContent;
+    const inp = document.createElement('input');
+    inp.className = 'ctin'; inp.value = old; inp.placeholder = 'Name this chat';
+    el.textContent = ''; el.appendChild(inp); inp.focus(); inp.select();
+    let done = false;
+    const finish = save => {
+      if (done) return; done = true;
+      const t = inp.value.replace(/\s+/g, ' ').trim();
+      setTitle(save && t ? t : old);
+      if (save && t && t !== old) vscode.postMessage({ type: 'rename', title: t });
+    };
+    inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.preventDefault(); finish(false); } });
+    inp.addEventListener('blur', () => finish(true));
+  }
+  function setTitle(t) { const el = document.getElementById('ctitle'); el.textContent = t || 'Untitled'; el.title = 'Click to rename'; el.classList.toggle('untitled', !t); }
+  const handlers = {
+    title(m) { setTitle(m.title); },
+    chatInfo(m) { setTitle(m.title); liveModel = ''; chatId = m.id; vscode.setState({ chatId: m.id }); document.getElementById('conn').hidden = true; closeHist(); },
+    history(m) { histItems = m.items; chatId = m.current || chatId; if (!histPanel.hidden) renderHist(); },
+    reset() { setWorking(false); turn = null; grp = null; openOpts = null; log.innerHTML = ''; cards = {}; cur = null; showEmpty(); },
+    state(m) {
+      running = m.running; go.textContent = running ? '■' : '↑'; go.classList.toggle('stop', running); go.title = running ? 'Stop' : 'Send'; if (running) mascot('working');
+      stale.hidden = m.v === UI_VERSION;
+      ui = { mode: MODE_INFO[m.mode] ? m.mode : (m.allowSend ? 'sends' : 'drafts'), model: m.model || '' }; renderMode();
+      if (!running) setWorking(false);
+    },
+    user(m) { settleOptions(m.text); clearEmpty(); endBot(); stick = true; if (document.getElementById('ctitle').classList.contains('untitled')) setTitle((m.text || '').replace(/\s+/g, ' ').slice(0, 80));
+      const chips = (m.attachments || []).map(a => `<span class="att">${a.kind === 'file' ? '📄' : '✂️'} ${esc(a.label)}</span>`).join('') + (m.web ? '<span class="att">🌐 web</span>' : '');
+      setWorking(false); grp = null;
+      turn = $('<div class="turn"></div>'); log.appendChild(turn);
+      add($(`<div class="uhead"><div class="msg user">${esc(m.text)}${chips ? `<div class="uatts">${chips}</div>` : ''}</div></div>`)); turnStart = Date.now(); verb = 'Thinking'; turnTokens = 0; thinkingNow = false; setWorking(true); },
+    init(m) {
+      liveModel = m.model || liveModel; renderMode();
+      const c = document.getElementById('conn'); // only shown when something is wrong
+      c.hidden = m.pigeon === 'connected';
+      if (!c.hidden) { c.textContent = 'pigeon: ' + m.pigeon; c.title = 'The Pigeon MCP server did not start. Is the Loft app running (`pigeon app --no-window`) and the pigeon.command setting right?'; }
+    },
+    fleet(m) { // the Loft app, seen from the extension host: up/down, browsers running, any running profile with no proxy
+      const c = document.getElementById('fleet');
+      if (!m.up) { c.hidden = false; c.className = 'chip bad'; c.textContent = 'Loft app off'; c.title = 'The Loft app is not answering on 127.0.0.1:4410. Start it with `pigeon app --no-window`.'; return; }
+      c.hidden = !m.running;
+      c.className = 'chip ' + (m.noProxy ? 'bad' : 'ok');
+      c.textContent = m.running + (m.running === 1 ? ' browser' : ' browsers') + (m.noProxy ? ` · ${m.noProxy} no proxy` : '');
+      c.title = m.noProxy ? 'A running profile has no proxy: Reddit sees your own IP. Ask Pigeon to check the proxy.' : 'Loft browsers running now';
+    },
+    blockStart() { thinkingNow = false; closeGroup(); cur = add($('<div class="msg bot tline"></div>')); cur._raw = ''; },
+    delta(m) { if (!cur) handlers.blockStart(); cur._raw += m.text; cur.innerHTML = md(splitOptions(cur._raw).body); if (nearBottom()) scroll(); },
+    text(m) {
+      closeGroup(); if (!cur) cur = add($('<div class="msg bot tline"></div>'));
+      const { body, opts } = splitOptions(m.text);
+      cur.innerHTML = md(body); if (!body.trim()) cur.remove();
+      endBot();
+      if (opts) { settleOptions(); openOpts = add(renderOptions(opts)); }
+    },
+    thinkStart() {
+      endBot(); thinkingNow = true; verb = 'Thinking'; paintSpinner();
+      curThink = inGroup($('<details class="thought tline" open><summary><span class="tg">✻</span><span class="tl">Thinking…</span></summary><div class="tb"></div></details>'));
+      curThink._raw = '';
+    },
+    thinkDelta(m) {
+      if (!curThink) handlers.thinkStart();
+      curThink._raw += m.text; curThink.querySelector('.tb').textContent = curThink._raw.trim();
+      if (nearBottom()) scroll();
+    },
+    thought(m) {
+      const el = curThink || inGroup($('<details class="thought tline"><summary><span class="tg">✻</span><span class="tl"></span></summary><div class="tb"></div></details>'));
+      const txt = (m.text || el._raw || '').trim();
+      el.querySelector('.tb').textContent = txt;
+      if (!txt) el.classList.add('empty-thought');
+      el._label = `Thought for ${fmtDur(m.ms || 0)}`;
+      el.querySelector('.tl').textContent = el._label;
+      el._ms = m.ms || 0; el.open = false; lastThought = el; curThink = null; thinkingNow = false; paintSpinner();
+      updGroup(el.closest('.acts'));
+    },
+    thinkTokens(m) { if (lastThought) lastThought.querySelector('.tl').textContent = `${lastThought._label} · ${fmtTok(m.n)} tokens`; },
+    tokens(m) { turnTokens = m.out; paintSpinner(); },
+    tool(m) {
+      if (m.name === 'ToolSearch') { hidden[m.id] = 1; return; }
+      endBot();
+      const p = present(m.name, m.input);
+      mascot(p.live ? 'delivering' : p.kind === 'read' ? 'reading' : 'working');
+      const arg = toolArg(m.name, m.input), inp = toolIn(m.name, m.input);
+      const c = inGroup($(`<details class="card tline run${p.live ? ' sendy' : ''}"><summary><span class="ico">${p.ico}</span><span class="ttl">${esc(p.title)}</span>${arg ? `<span class="targ">${esc(arg)}</span>` : ''}${p.live ? '<span class="badge live">LIVE</span>' : p.dry ? '<span class="badge">dry run</span>' : p.kind === 'fleet' ? '<span class="badge">fleet</span>' : p.kind === 'proxy' ? '<span class="badge">network</span>' : ''}<span class="st"></span></summary><div class="body">${inp ? `<div class="io"><span class="iol">IN</span><pre>${esc(inp)}</pre></div>` : ''}</div></details>`));
+      c._tool = m.name; cards[m.id] = c; updGroup(c.closest('.acts'));
+    },
+    toolResult(m) {
+      if (hidden[m.id]) return;
+      const c = cards[m.id]; if (!c) return;
+      c.classList.remove('run'); if (m.error) { c.classList.add('error'); mascot('alarmed', 2500); } else if (running) mascot('working');
+      c.querySelector('.st').textContent = m.error ? 'failed' : 'done';
+      const body = c.querySelector('.body');
+      const out = $('<div class="io"><span class="iol">OUT</span><div class="ioc"></div></div>'), oc = out.querySelector('.ioc');
+      for (const x of m.content) {
+        if (x.t === 'image') oc.appendChild($(`<img src="${x.v}">`));
+        else { let v = x.v; try { v = JSON.stringify(JSON.parse(v), null, 2); } catch {} if (v.trim()) oc.appendChild($(`<pre>${esc(v.slice(0, 6000))}</pre>`)); }
+      }
+      if (oc.childNodes.length) body.appendChild(out);
+      if (!body.childNodes.length) c.classList.add('nobody');
+      updGroup(c.closest('.acts'));
+      setWorking(running);
+    },
+    result(m) { if (m.error) { lastFailed = true; mascot('tired', 4000); } if (m.error) add($(`<div class="msg err">${esc(m.error)}</div>`)); },
+    error(m) { lastFailed = true; mascot('tired', 4000); setWorking(false); add($(`<div class="msg err">${esc(m.text)}</div>`)); },
+    done(m) { setWorking(false); endBot(); closeGroup(); if (m.ms) add($(`<div class="worked">✻ ${PAST[Math.floor(Math.random() * PAST.length)]} for ${fmtDur(m.ms)}${m.tokens ? ` · ↓ ${fmtTok(m.tokens)} tokens` : ''}${m.thinking ? ` (${fmtTok(m.thinking)} thinking)` : ''}</div>`)); if (!lastFailed) mascot('done', 3500); lastFailed = false; },
+  };
+  window.addEventListener('message', e => handlers[e.data.type]?.(e.data));
+
+  // --- input -------------------------------------------------------------------------------------------------------
+  function submit() {
+    if (running) return vscode.postMessage({ type: 'stop' });
+    const t = input.value.trim(); if (!t && !attachments.length) return;
+    if (t.startsWith('/') && runSlash(t)) return;
+    input.value = ''; input.style.height = 'auto';
+    vscode.postMessage({ type: 'send', text: t, attachments, web });
+    attachments = []; renderAtts();
+  }
+  go.onclick = submit;
+  document.addEventListener('keydown', e => {
+    if (!openOpts || running || input.value || e.metaKey || e.ctrlKey || e.altKey || !/^[1-9]$/.test(e.key)) return;
+    const b = openOpts.querySelectorAll('.oi')[+e.key - 1]; if (!b) return;
+    e.preventDefault(); b.classList.contains('other') ? b._open() : b.click();
+  });
+  document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (!menu.hidden) return closeMenu(); if (!histPanel.hidden) return closeHist(); if (running) vscode.postMessage({ type: 'stop' }); });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } });
+  input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = input.scrollHeight + 'px'; });
+  document.getElementById('ctitle').onclick = startRename;
+  document.getElementById('new').onclick = () => vscode.postMessage({ type: 'newTab' });
+
+  // --- chat history dropdown ---------------------------------------------------------------------------------------
+  let chatId = null, histItems = [];
+  const histPanel = document.getElementById('histPanel'), histQ = document.getElementById('histQ'), histList = document.getElementById('histList');
+  const ago = t => { const s = (Date.now() - t) / 1000; return s < 60 ? 'now' : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`; };
+  function renderHist() {
+    const q = histQ.value.trim().toLowerCase();
+    const items = histItems.filter(i => !q || i.title.toLowerCase().includes(q));
+    histList.innerHTML = items.length ? items.map(i => `<div class="hi${i.id === chatId ? ' cur' : ''}" data-id="${i.id}">
+        <span class="hd">${i.running ? '<span class="hr">✻</span>' : i.open ? '<span class="ho">●</span>' : ''}</span>
+        <span class="ht">${esc(i.title)}</span><span class="ha">${ago(i.updated)}</span>
+        <button class="hx" data-del="${i.id}" title="Delete chat">×</button></div>`).join('')
+      : `<div class="hempty">${histItems.length ? 'No matches' : 'No chats yet'}</div>`;
+  }
+  function openHist() { histPanel.hidden = false; histQ.value = ''; renderHist(); histQ.focus(); }
+  function closeHist() { histPanel.hidden = true; }
+  document.getElementById('hist').onclick = e => { e.stopPropagation(); histPanel.hidden ? openHist() : closeHist(); };
+  histQ.oninput = renderHist;
+  histList.onclick = e => {
+    const del = e.target.closest('[data-del]');
+    if (del) { e.stopPropagation(); vscode.postMessage({ type: 'delete', id: del.dataset.del }); return; }
+    const row = e.target.closest('.hi');
+    if (row) { vscode.postMessage({ type: 'open', id: row.dataset.id }); closeHist(); }
+  };
+  histPanel.onclick = e => e.stopPropagation();
+  document.addEventListener('click', closeHist);
+  histQ.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { closeHist(); input.focus(); }
+    if (e.key === 'Enter') { const first = histList.querySelector('.hi'); if (first) { vscode.postMessage({ type: 'open', id: first.dataset.id }); closeHist(); } }
+  });
+  // --- mode menu (like Claude Code's) ---------------------------------------------------------------------
+  const IC = {
+    plan: '<path d="M4.5 2.5h7v11h-7z"/><path d="M6.5 5.5h3M6.5 8h3M6.5 10.5h2"/>',
+    drafts: '<path d="M3 13l.9-3.4 6.6-6.6 2.5 2.5-6.6 6.6z"/><path d="M9.3 4.2l2.5 2.5"/>',
+    sends: '<path d="M2.5 7.6l11-5.1-5.1 11-1.6-4.3z"/><path d="M6.8 9.2l6.7-6.7"/>',
+    check: '<path d="M3.5 8.5l3 3 6-7"/>',
+  };
+  const svg = (k, n = 16) => `<svg viewBox="0 0 16 16" width="${n}" height="${n}" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
+  const MODE_ORDER = ['drafts', 'plan', 'sends']; // Shift+Tab order; must match extension.js MODES
+  const MODE_INFO = {
+    drafts: ['Drafts only', 'Reads Reddit and drafts comments and DMs. Nothing is posted.'],
+    plan: ['Plan', 'Explores and lays out a plan first. Takes no actions.'],
+    sends: ['Sends on', 'Can post real comments and DMs from your profile.'],
+  };
+  let ui = { mode: 'drafts', model: '' }, liveModel = '', menuIdx = 0;
+  const menu = document.getElementById('modeMenu');
+  const prettyModel = id => {
+    if (!id) return 'Default';
+    const p = id.replace(/\[.*\]$/, '').replace(/^claude-/, '').replace(/-\d{8}$/, '').split('-');
+    const name = p.find(x => /^[a-z]+$/i.test(x)) || p[0];
+    const ver = p.filter(x => /^\d+$/.test(x)).join('.');
+    return name.charAt(0).toUpperCase() + name.slice(1) + (ver ? ' ' + ver : '');
+  };
+  function renderMode() {
+    const btn = document.getElementById('send');
+    btn.className = 'mode m-' + ui.mode;
+    btn.querySelector('.mi').innerHTML = svg(ui.mode, 14);
+    btn.querySelector('.ml').textContent = MODE_INFO[ui.mode][0];
+    btn.title = MODE_INFO[ui.mode][1] + ' (⇧Tab to switch)';
+    document.getElementById('model').innerHTML = `${esc(ui.model ? prettyModel(ui.model) : liveModel ? prettyModel(liveModel) : 'Default model')} <span class="car">▾</span>`;
+    if (!menu.hidden) renderMenu();
+  }
+  function renderMenu() {
+    menu.innerHTML = `<div class="mh"><span>Mode</span><span><kbd>⇧</kbd><kbd>Tab</kbd> to switch</span></div>
+      ${MODE_ORDER.map((k, i) => `<div class="mo${k === ui.mode ? ' sel' : ''}${i === menuIdx ? ' hot' : ''} m-${k}" data-mode="${k}">
+        <span class="moi">${svg(k, 18)}</span>
+        <span class="mot"><b>${MODE_INFO[k][0]}${k === 'sends' ? ' <i>LIVE</i>' : ''}</b><small>${MODE_INFO[k][1]}</small></span>
+        <span class="mok">${k === ui.mode ? svg('check', 16) : ''}</span></div>`).join('')}
+      <div class="mf">↑↓ choose · Enter select · Esc close</div>`;
+  }
+  function setMode(k) { // optimistic: the button updates now, the host persists and confirms
+    if (!MODE_INFO[k]) return;
+    ui.mode = k; renderMode();
+    vscode.postMessage({ type: 'setMode', mode: k });
+  }
+  const cycleMode = () => setMode(MODE_ORDER[(MODE_ORDER.indexOf(ui.mode) + 1) % MODE_ORDER.length]);
+  const openMenu = () => { if (typeof closePops === "function") closePops(); menuIdx = Math.max(0, MODE_ORDER.indexOf(ui.mode)); renderMenu(); menu.hidden = false; };
+  const closeMenu = () => { menu.hidden = true; };
+  document.getElementById('send').onclick = e => { e.stopPropagation(); menu.hidden ? openMenu() : closeMenu(); };
+  menu.onclick = e => {
+    e.stopPropagation();
+    const mo = e.target.closest('[data-mode]');
+    if (mo) { setMode(mo.dataset.mode); closeMenu(); input.focus(); }
+  };
+  document.addEventListener('click', closeMenu);
+  // Shift+Tab works wherever focus is (textarea, buttons, menu), like Claude Code.
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Tab' && e.shiftKey) {
+      e.preventDefault(); e.stopPropagation();
+      if (!menu.hidden) { menuIdx = (menuIdx + 1) % MODE_ORDER.length; setMode(MODE_ORDER[menuIdx]); }
+      else cycleMode();
+      return;
+    }
+    if (menu.hidden) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault(); menuIdx = (menuIdx + (e.key === 'ArrowDown' ? 1 : MODE_ORDER.length - 1)) % MODE_ORDER.length; renderMenu();
+    } else if (e.key === 'Enter') { e.preventDefault(); setMode(MODE_ORDER[menuIdx]); closeMenu(); input.focus(); }
+  }, true);
+
+  // The webview files load fresh from disk, but the extension host only updates on a window reload.
+  // If they disagree, say so instead of silently half-working.
+  const UI_VERSION = '0.5.4';
+  const stale = document.getElementById('stale');
+  stale.querySelector('button').onclick = () => vscode.postMessage({ type: 'reload' });
+
+  // --- composer toolbar: + menu, / commands, model picker -------------------------------------------------------------
+  let attachments = [], web = false;
+  const atts = document.getElementById('atts');
+  function renderAtts() {
+    atts.innerHTML = attachments.map((a, i) => `<span class="att">${a.kind === 'file' ? '📄' : '✂️'} ${esc(a.label)}<button data-rm="${i}" title="Remove">×</button></span>`).join('')
+      + (web ? '<span class="att on">🌐 Web browsing<button data-rm="web" title="Turn off">×</button></span>' : '');
+    atts.hidden = !atts.innerHTML;
+  }
+  atts.onclick = e => { const r = e.target.closest('[data-rm]'); if (!r) return; if (r.dataset.rm === 'web') web = false; else attachments.splice(+r.dataset.rm, 1); renderAtts(); input.focus(); };
+  handlers.attach = m => { for (const it of m.items) if (!attachments.some(a => a.label === it.label && a.path === it.path)) attachments.push(it); renderAtts(); input.focus(); };
+  const toggleWeb = () => { web = !web; renderAtts(); input.focus(); };
+
+  const pops = ['plusMenu', 'slashMenu', 'modelMenu'].map(id => document.getElementById(id));
+  const [plusMenu, slashMenu, modelMenu] = pops;
+  const closePops = () => pops.forEach(p => { p.hidden = true; });
+  function openPop(p, html) { closePops(); closeMenu(); p.innerHTML = html; p.hidden = false; }
+  pops.forEach(p => { p.onclick = e => e.stopPropagation(); });
+  document.addEventListener('click', closePops);
+
+  const PICON = {
+    upload: '<path d="M8 10.5V2.5M5 5.5l3-3 3 3"/><path d="M2.5 10v2.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V10"/>',
+    context: '<path d="M4 2.5h5.5l2.5 2.5v8.5H4z"/><path d="M6 8.5c.7-.7 1.3.7 2 0s1.3.7 2 0M6 11c.7-.7 1.3.7 2 0s1.3.7 2 0"/>',
+    web: '<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c-2 2-2 9 0 11M8 2.5c2 2 2 9 0 11"/>',
+  };
+  const picon = k => `<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round">${PICON[k]}</svg>`;
+  document.getElementById('plus').onclick = e => {
+    e.stopPropagation();
+    if (!plusMenu.hidden) return closePops();
+    openPop(plusMenu, `<div class="pi" data-act="files">${picon('upload')}<span>Upload from computer</span></div>
+      <div class="pi" data-act="context">${picon('context')}<span>Add context</span></div>
+      <div class="pi" data-act="web">${picon('web')}<span>Browse the web</span>${web ? '<span class="pk">on</span>' : ''}</div>`);
+  };
+  plusMenu.addEventListener('click', e => {
+    const a = e.target.closest('[data-act]')?.dataset.act; if (!a) return;
+    closePops();
+    if (a === 'files') vscode.postMessage({ type: 'pickFiles' });
+    else if (a === 'context') vscode.postMessage({ type: 'pickContext' });
+    else toggleWeb();
+  });
+
+  // models: ids from the current Claude family; '' = whatever the claude CLI defaults to
+  const MODELS = [['', 'Default', 'Your Claude Code default'], ['claude-opus-5-5', 'Opus 5.5', 'Most capable'], ['claude-sonnet-5-5', 'Sonnet 5.5', 'Fast and capable'],
+    ['claude-haiku-5-5', 'Haiku 5.5', 'Fastest'], ['claude-fable-5-2', 'Fable 5.2', '']];
+  function openModelMenu() {
+    openPop(modelMenu, `<div class="ph">Model</div>` + MODELS.map(([id, name, d]) => `<div class="pi${id === ui.model ? ' sel' : ''}" data-model="${id}">
+      <span class="pm"><b>${name}</b>${d ? `<small>${d}</small>` : ''}</span>${id === ui.model ? svg('check', 15) : ''}</div>`).join('')
+      + `<div class="mf">Applies from the next message</div>`);
+  }
+  document.getElementById('model').onclick = e => { e.stopPropagation(); modelMenu.hidden ? openModelMenu() : closePops(); };
+  modelMenu.addEventListener('click', e => {
+    const it = e.target.closest('[data-model]'); if (!it) return;
+    ui.model = it.dataset.model; liveModel = ''; renderMode(); closePops(); input.focus();
+    vscode.postMessage({ type: 'setModel', model: ui.model });
+  });
+
+  // slash commands: actions run at once; prompts drop a starter into the box
+  const COMMANDS = [
+    ['new', 'Start a new chat in a new tab', () => vscode.postMessage({ type: 'newTab' })],
+    ['history', 'Open chat history', () => setTimeout(openHist)],
+    ['model', 'Switch model', () => setTimeout(openModelMenu)],
+    ['drafts', 'Mode: drafts only', () => setMode('drafts')],
+    ['plan', 'Mode: plan first', () => setMode('plan')],
+    ['sends', 'Mode: sends on (live)', () => setMode('sends')],
+    ['web', 'Turn web browsing on or off', toggleWeb],
+    ['attach', 'Upload files from your computer', () => vscode.postMessage({ type: 'pickFiles' })],
+    ['context', 'Add a file or selection as context', () => vscode.postMessage({ type: 'pickContext' })],
+    ['status', 'Is my profile ready to run the agent?', 'Check my Pigeon profile status and tell me whether the agent can run.'],
+    ['feed', "What's hot in a subreddit", "What's hot in r/"],
+    ['draft', 'Read a thread and draft a reply', 'Read this thread and draft a reply: '],
+    ['dm', 'Draft a DM to someone', 'Draft a DM to u/'],
+    ['leads', 'Find people to reach out to', 'Find people on Reddit to reach out to for '],
+    ['stop', 'Stop the current run', () => vscode.postMessage({ type: 'stop' })],
+  ];
+  let slashIdx = 0, slashList = [];
+  function renderSlash(q) {
+    slashList = COMMANDS.filter(([n, d]) => n.startsWith(q) || (q.length > 1 && d.toLowerCase().includes(q)));
+    if (!slashList.length) return closePops();
+    slashIdx = Math.min(slashIdx, slashList.length - 1);
+    openPop(slashMenu, `<div class="ph">Commands</div>` + slashList.map(([n, d, f], i) => `<div class="pi${i === slashIdx ? ' hot' : ''}" data-cmd="${n}">
+      <span class="sn">/${n}</span><span class="sd">${esc(d)}</span>${typeof f === 'string' ? '<span class="pk">prompt</span>' : ''}</div>`).join(''));
+    slashMenu.querySelector('.hot')?.scrollIntoView({ block: 'nearest' });
+  }
+  function choose(cmd) {
+    const c = COMMANDS.find(x => x[0] === cmd); if (!c) return false;
+    closePops();
+    if (typeof c[2] === 'string') { input.value = c[2]; input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+    else { input.value = ''; c[2](); }
+    input.dispatchEvent(new Event('input'));
+    return true;
+  }
+  function runSlash(t) { return /^\/\w+$/.test(t) && choose(t.slice(1).toLowerCase()); }
+  document.getElementById('slash').onclick = e => {
+    e.stopPropagation();
+    if (!slashMenu.hidden) return closePops();
+    input.value = '/'; input.focus(); slashIdx = 0; renderSlash('');
+  };
+  slashMenu.addEventListener('click', e => { const it = e.target.closest('[data-cmd]'); if (it) choose(it.dataset.cmd); });
+  input.addEventListener('input', () => {
+    const m = input.value.match(/^\/(\w*)$/);
+    if (m) renderSlash(m[1].toLowerCase()); else if (!slashMenu.hidden) closePops();
+  });
+  document.addEventListener('keydown', e => {
+    if (slashMenu.hidden) { if (e.key === 'Escape' && pops.some(p => !p.hidden)) { e.preventDefault(); e.stopPropagation(); closePops(); } return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault(); e.stopPropagation();
+      slashIdx = (slashIdx + (e.key === 'ArrowDown' ? 1 : slashList.length - 1)) % slashList.length;
+      renderSlash((input.value.match(/^\/(\w*)$/) || [, ''])[1].toLowerCase());
+    } else if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Tab' && !e.shiftKey)) {
+      e.preventDefault(); e.stopPropagation(); choose(slashList[slashIdx][0]);
+    } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePops(); }
+  }, true);
+  renderAtts();
+
+  showEmpty();
+  vscode.postMessage({ type: 'ready' });
+})();
