@@ -15,6 +15,14 @@ from pigeon.agent.rotate import peek_state, rotate, skip_reason, summary
 from pigeon.agent.state import STATE_NAME
 from tests.conftest import FP
 
+
+@pytest.fixture(autouse=True)
+def _no_real_sessions(tmp_path, monkeypatch):
+    """`is_live` looks in the real profiles folder. These accounts are fake (#1, #2, #3): a real session open on this machine would make
+    one of them look busy, and the rotation would correctly skip it."""
+    import pigeon.control as control
+    monkeypatch.setattr(control, "PROFILES", tmp_path / "no-sessions")
+
 NOW = time.time()
 TODAY = time.strftime("%Y-%m-%d", time.localtime(NOW))
 HOUR = datetime.now().hour

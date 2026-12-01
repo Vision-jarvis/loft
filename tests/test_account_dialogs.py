@@ -145,3 +145,41 @@ def test_there_are_no_templates_in_the_dashboard(browser):
     page.click("nav[aria-label='Pages'] button:has-text('Accounts')")
     page.click("main button:has-text('Add account')")
     assert "Template" not in page.inner_text("[role=dialog]"), "no template picker, even if the team has old templates"
+
+
+@needs_ui
+def test_add_account_asks_for_the_extension_first_then_shows_the_form(browser):
+    api = FakeApi(state())
+    installed = {"v": False}
+    api.routes[r"GET /extension"] = lambda b, m: {"installed": installed["v"], "version": None, "can_install": True}
+    def install(b, m):
+        installed["v"] = True
+        return {"installed": True, "version": "9.9.9", "can_install": True}
+    api.routes[r"POST /extension/install"] = install
+    page = open_ui(browser, api)
+    page.click("main button:has-text('Add account')")
+    page.wait_for_selector("#ext_gate")
+    assert page.locator("#n_name").count() == 0, "no account form before the extension is installed"
+    page.click("#ext_install")
+    page.wait_for_selector("#n_name")
+    assert api.called("POST", "/extension/install") == [None] and page.locator("#ext_gate").count() == 0
+
+
+@needs_ui
+def test_an_unreadable_extension_answer_never_locks_the_form(browser):
+    api = FakeApi(state())
+    api.routes[r"GET /extension"] = {"ok": True}  # no `installed` field at all
+    page = open_ui(browser, api)
+    page.click("main button:has-text('Add account')")
+    page.wait_for_selector("#n_name")
+    assert page.locator("#ext_gate").count() == 0
+
+
+@needs_ui
+def test_the_form_is_not_blocked_when_the_extension_isnt_required(browser):
+    api = FakeApi(state())
+    api.routes[r"GET /extension"] = {"installed": False, "required": False, "can_install": True}
+    page = open_ui(browser, api)
+    page.click("main button:has-text('Add account')")
+    page.wait_for_selector("#n_name")
+    assert page.locator("#ext_gate").count() == 0

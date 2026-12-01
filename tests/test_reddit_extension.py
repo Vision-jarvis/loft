@@ -183,3 +183,10 @@ def test_running_browsers_are_capped_at_the_allowance(monkeypatch):
     assert allowance.browsers() == 4
     monkeypatch.setattr(lc, "load_config", lambda: {})
     assert allowance.browsers() == 2
+
+
+def test_status_says_whether_the_extension_is_required(app, monkeypatch):
+    assert app.get("/api/extension").json()["required"] is True
+    monkeypatch.setenv("PIGEON_EXTENSION_GATE", "off")
+    st = app.get("/api/extension").json()
+    assert st["required"] is False and st["installed"] is False  # the truth about the install, plus "nothing is blocked on it"

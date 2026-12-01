@@ -252,18 +252,8 @@ function messagePane(composer: HTMLElement): HTMLElement {
   return scrollers[0] ?? document.body;
 }
 
-/** Read everything said in the open chat, oldest first: scroll to the top so older history loads, then read. `transcript` is the
- *  pane's plain text, always returned, so the reader can follow the conversation even if the markup defeats the per-message parse. */
-async function readChat(maxScrolls = 14): Promise<{ ok: boolean; code?: string; error?: string; messages?: ChatMessage[]; transcript?: string }> {
-  const composer = await waitFor(findComposer, 12000, 400);
-  if (!composer) return { ok: false, code: 'no-composer', error: 'The chat did not open' };
-  const pane = messagePane(composer);
-  for (let i = 0; i < maxScrolls; i++) { // older messages load as you reach the top
-    const h = pane.scrollHeight;
-    pane.scrollTop = 0;
-    await sleep(t(900, 0.3));
-    if (pane.scrollHeight === h) break;
-  }
+/** The messages in an open chat's pane, oldest first, plus the pane's plain text. Reads only: never scrolls or clicks (so `doctor` can use it too). */
+function parseChat(pane: HTMLElement): { messages: ChatMessage[]; transcript: string } {
   const norm = (s: string) => s.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
   let all = (deepQueryAll('[data-testid*="message" i], [class*="message" i], [role="article"], [role="listitem"], li', pane) as HTMLElement[])
     .filter((el) => norm(el.innerText || '').length > 0);
@@ -285,7 +275,22 @@ async function readChat(maxScrolls = 14): Promise<{ ok: boolean; code?: string; 
     text: norm((el.innerText || '').replace(/^you\s*[:·]\s*/i, '')).slice(0, 3000),
     time: el.querySelector('time')?.getAttribute('datetime') ?? el.getAttribute('title') ?? undefined,
   })).filter((m) => m.text);
-  return { ok: true, messages, transcript: norm(pane.innerText || '').slice(0, 20000) };
+  return { messages, transcript: norm(pane.innerText || '').slice(0, 20000) };
+}
+
+/** Read everything said in the open chat, oldest first: scroll to the top so older history loads, then read. `transcript` is the
+ *  pane's plain text, always returned, so the reader can follow the conversation even if the markup defeats the per-message parse. */
+async function readChat(maxScrolls = 14): Promise<{ ok: boolean; code?: string; error?: string; messages?: ChatMessage[]; transcript?: string }> {
+  const composer = await waitFor(findComposer, 12000, 400);
+  if (!composer) return { ok: false, code: 'no-composer', error: 'The chat did not open' };
+  const pane = messagePane(composer);
+  for (let i = 0; i < maxScrolls; i++) { // older messages load as you reach the top
+    const h = pane.scrollHeight;
+    pane.scrollTop = 0;
+    await sleep(t(900, 0.3));
+    if (pane.scrollHeight === h) break;
+  }
+  return { ok: true, ...parseChat(pane) };
 }
 
 // ------------------------------------------------------------------ comment
@@ -441,6 +446,10 @@ function probePage(kind: string) {
     const comments = readComments();
     add('comments parse', comments.length > 0 || /no comments yet/i.test(pageText()), `${comments.length} parsed`);
     add('comment box', !!(deepQueryAll('faceplate-textarea-input, [placeholder*="conversation" i], comment-composer-host, [data-test-id="comment-composer"]') as HTMLElement[]).find(isVisible));
+    // the same predicate replyToComment uses: a visible button labelled Reply inside a comment
+    const reply = (deepQueryAll('shreddit-comment') as HTMLElement[]).map((c) => (deepQueryAll('button, [role="button"]', c) as HTMLElement[])
+      .filter(isVisible).some((el) => /^reply$/i.test((el.getAttribute('aria-label') ?? '').trim()) || /^reply$/i.test((el.innerText || '').trim()))).filter(Boolean).length;
+    add('reply button on a comment', reply > 0 || comments.length === 0, comments.length ? `${reply} of ${Math.min(comments.length, deepQueryAll('shreddit-comment').length)} comments` : 'no comments to check');
   }
   if (kind === 'profile') {
     add('profile exists', !/page not found|this account has been suspended|nobody on reddit goes by that name/i.test(pageText()));
@@ -450,6 +459,16 @@ function probePage(kind: string) {
     const rooms = scanInbox();
     add('chat rooms list', rooms.length > 0, `${rooms.length} rooms, ${rooms.filter((r) => r.unread).length} unread`);
     sample.rooms = rooms.slice(0, 3).map((r) => r.text.slice(0, 70));
+    sample.roomHref = rooms.find((r) => /\/(room|chat)\//.test(r.href))?.href ?? '';
+  }
+  if (kind === 'room') { // an open chat room: can we find its composer, and does the message parser (readChat) read something?
+    const composer = findComposer();
+    add('chat composer', !!composer);
+    if (composer) {
+      const { messages, transcript } = parseChat(messagePane(composer));
+      add('chat messages parse', messages.length > 0 || transcript.length === 0, `${messages.length} messages, ${transcript.length} chars of text`);
+      sample.last = messages.slice(-2).map((m) => `${m.who}: ${m.text.slice(0, 50)}`);
+    }
   }
   if (kind === 'submit') {
     const title = findTitleField();
@@ -476,6 +495,7 @@ function scanInbox() {
   const rooms = (deepQueryAll('a[href*="/chat/"], a[href*="/room/"], [role="listitem"], [role="option"]') as HTMLElement[])
     .filter(isVisible)
     .map((el) => ({
+      href: ((el as HTMLAnchorElement).href || el.querySelector<HTMLAnchorElement>('a[href]')?.href || '').slice(0, 300),
       text: (el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 240),
       unread: /unread/i.test(el.getAttribute('aria-label') ?? '') || !!el.querySelector('[class*="unread" i], [aria-label*="unread" i]'),
     }))

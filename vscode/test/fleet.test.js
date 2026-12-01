@@ -5,7 +5,7 @@ const http = require('node:http');
 const Module = require('node:module');
 
 const vscodeStub = {
-  workspace: { getConfiguration: () => ({ get: k => (k === 'command' ? process.execPath : undefined) }), workspaceFolders: [] },
+  workspace: { getConfiguration: () => ({ get: k => (k === 'command' ? (global.__pigeonCmd || process.execPath) : undefined) }), workspaceFolders: [] },
   window: {}, commands: {}, Uri: {}, ConfigurationTarget: {},
 };
 const load = Module._load;
@@ -60,4 +60,19 @@ test('a rejected key is forgotten so the next poll fetches a fresh one', async (
     assert.equal(f.state.up, false);
     assert.equal(f.key, null);
   } finally { srv.close(); }
+});
+
+test('Stop All Agents detaches the agent of every running profile, and only those', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-stop-'));
+  const log = path.join(dir, 'calls.log'), script = path.join(dir, 'pigeon');
+  fs.writeFileSync(script, `#!/bin/sh\necho "$@" >> "${log}"\n`, { mode: 0o755 });
+  global.__pigeonCmd = script;
+  const { srv, port } = await fakeLoft([{ id: 1, running: true, proxy_host: 'a:1' }, { id: 2, running: false }, { id: 3, running: true }]);
+  try {
+    const { f } = fleetAgainst(port);
+    assert.equal(await f.stopAgents(), 2);
+    const calls = fs.readFileSync(log, 'utf8').trim().split('\n').sort();
+    assert.deepEqual(calls, ['agent detach 1', 'agent detach 3']);
+  } finally { srv.close(); delete global.__pigeonCmd; }
 });
