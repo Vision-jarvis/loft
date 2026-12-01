@@ -12,7 +12,7 @@ import { emptyProxy, parseProxyUrl, ProxyFields, proxyProblem, proxyUrl, type Pr
 import { Modal } from "../ui/dialog";
 import { Field, Input, Select, Textarea } from "../ui/field";
 
-type ExtStatus = { installed: boolean; version?: string | null; can_install: boolean };
+type ExtStatus = { installed: boolean; required?: boolean; version?: string | null; can_install: boolean };
 /** Every account loads the Pigeon extension, and none can be created before it is installed: this checks, and offers to install it. */
 function useExtension(open: boolean) {
   const [ext, setExt] = React.useState<ExtStatus | null>(null);
@@ -54,7 +54,7 @@ export function AddAccount({ open, onClose }: { open: boolean; onClose: () => vo
   }
   return (
     <Modal open={open} onOpenChange={(o) => !o && onClose()} title="Add an account" description="Each account gets its own browser identity that stays the same for its whole life.">
-      {x.ext && !x.ext.installed ? <InstallExtension x={x} onClose={onClose} /> :
+      {x.ext?.installed === false && x.ext.required !== false ? <InstallExtension x={x} onClose={onClose} /> :
       <form noValidate onSubmit={(e) => { e.preventDefault(); go(); }} className="space-y-4">
         <Field label="Name"><Input id="n_name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Reddit 1" autoFocus /></Field>
         <div className="rounded-lg border border-line p-3">
@@ -84,7 +84,7 @@ export function AddMany({ open, onClose }: { open: boolean; onClose: () => void 
   }
   return (
     <Modal open={open} onOpenChange={(o) => !o && onClose()} title="Add many accounts" description={`Each one gets its own identity. ${osName(s.host_os)} fingerprints use this computer's real canvas.`}>
-      {x.ext && !x.ext.installed ? <InstallExtension x={x} onClose={onClose} /> :
+      {x.ext?.installed === false && x.ext.required !== false ? <InstallExtension x={x} onClose={onClose} /> :
       <form onSubmit={(e) => { e.preventDefault(); go(); }} className="space-y-4">
         <div className="grid grid-cols-2 gap-3">
           <Field label="How many"><Input type="number" min={1} max={500} value={f.count} onChange={(e) => setF({ ...f, count: e.target.value })} /></Field>

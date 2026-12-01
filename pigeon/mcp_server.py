@@ -24,6 +24,7 @@ from pigeon.mcp import INSTRUCTIONS
 from pigeon.reddit_only import install_guard, is_reddit_url
 from pigeon.logging_sop import (
     DEFAULT_LOGGING_CONFIG,
+    LEGACY_PRESETS,
     LOGGING_PRESETS,
     normalize_logging_config,
     should_log_action,
@@ -534,6 +535,7 @@ def configure_logging_sop(preset: str = "standard", custom_config: Optional[dict
     root, meta_file, _ = _resolve_paths(profile_dir)
     info = _get_profile_info(profile_dir)
 
+    preset = LEGACY_PRESETS.get(preset, preset)  # "stealth" was renamed "minimal": an old name keeps working
     if preset != "custom" and preset in LOGGING_PRESETS:
         new_cfg = LOGGING_PRESETS[preset]
     elif custom_config:

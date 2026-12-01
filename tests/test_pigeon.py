@@ -210,6 +210,8 @@ def mock_reddit(r, seen=None):
         html = html.replace('post-title="', 'headline="')
     if "profile" in broken and path.startswith("/user/"):
         html = html.replace('<button id="chat">Chat</button>', "")
+    if "reply" in broken:  # Reddit drops the Reply button (a locked thread, or a markup change)
+        html = html.replace('<button class="reply">Reply</button>', "")
     r.fulfill(content_type="text/html", body=html)
 
 

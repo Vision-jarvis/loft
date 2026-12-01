@@ -46,6 +46,7 @@ def status() -> dict:
     m = _manifest(d)
     installed = bool(m) and (d / MARK).exists()
     return {"installed": installed, "version": m.get("version") if installed else None, "path": str(d) if installed else None,
+            "required": gate_on(),  # False only with PIGEON_EXTENSION_GATE=off (CI, tests): then nothing is blocked on it
             "can_install": bool(source()) or (REPO_EXT / "package.json").exists() and bool(shutil.which("npm"))}
 
 

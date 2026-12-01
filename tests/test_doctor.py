@@ -22,7 +22,9 @@ def test_doctor_passes_on_healthy_markup_and_reports_the_sample(page, tmp_path):
     r = ops.run_browser_op(ag, "doctor")
     assert r["failed"] == 0, r["out"]
     out = r["out"]
-    assert all(w in out for w in ("feed of r/saas", "a post", "a profile (u/founder_amy)", "chat list", "submit page of r/saas"))
+    assert all(w in out for w in ("feed of r/saas", "a post", "a profile (u/founder_amy)", "chat list", "a chat room", "submit page of r/saas"))
+    # the pieces answering people depends on: the Reply button, the chat composer and the message reader
+    assert all(w in out for w in ("✓ reply button on a comment  [3 of 3 comments]", "✓ chat composer", "✓ chat messages parse"))
     assert "✓ chat rooms list  [4 rooms," in out and "✓ posts parse (author, title, permalink)  [4 parsed]" in out
     assert "→" not in out and not (tmp_path / "diag").exists()  # nothing failed, so no snapshots
 
@@ -74,3 +76,16 @@ def test_snapshots_are_pruned(page, tmp_path):
 def test_agent_without_a_diag_dir_just_skips_snapshots():
     ag = Agent(None, make_state(__import__("pathlib").Path("/tmp/pigeon-diag-test")), None, None)
     ag.snap("anything")  # no directory, no bridge: must not raise
+
+
+@needs_browser
+def test_doctor_checks_the_reply_button_and_the_chat_room_not_just_the_lists(page, tmp_path):
+    page.seen["break"] = {"reply"}
+    ag = agent_on(page, tmp_path)
+    ag.st.subreddits[0]["name"] = "saas"
+    page.goto("https://www.reddit.com/")
+    r = ops.run_browser_op(ag, "doctor")
+    out = r["out"]
+    assert "✗ reply button on a comment  [0 of 3 comments]" in out and "reply_engagement) would fail" in out
+    assert "✓ chat composer" in out and "✓ chat messages parse" in out  # only the broken part is named
+    assert r["failed"] == 1

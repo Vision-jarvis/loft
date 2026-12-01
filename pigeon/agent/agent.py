@@ -844,6 +844,9 @@ class Agent:
         "comment box": "no comment box: commenting would fail",
         "profile exists": "the sampled profile doesn't exist or is suspended (try again)",
         "chat / message button": "no Chat/Message button on a profile: DMs would fail with no-chat-button",
+        "reply button": "no Reply button on a comment: answering comments (reply_engagement) would fail with no-reply-button",
+        "chat composer": "no message box in an open chat: DMs and replies couldn't be typed",
+        "chat messages parse": "an open chat's messages weren't parsed: read_conversation would only return the raw transcript",
         "chat rooms list": "no chat rooms parsed: reply detection from the chat list wouldn't work (an empty inbox looks the same)",
         "title field": "no title field on the submit page: posting would fail",
         "body editor": "no body editor on the submit page",
@@ -873,7 +876,10 @@ class Agent:
             visit("post", REDDIT + sample["permalink"], "a post")
         if sample.get("author"):
             visit("profile", f"{REDDIT}/user/{sample['author']}/", f"a profile (u/{sample['author']})")
-        visit("chat", f"{REDDIT}/chat", "chat list")
+        chat = visit("chat", f"{REDDIT}/chat", "chat list")
+        room = (chat.get("sample") or {}).get("roomHref") or ""
+        if room.startswith(REDDIT):  # open one existing room by its link (no click): the composer and the message reader are what replies depend on
+            visit("room", room, "a chat room")
         visit("submit", f"{REDDIT}/r/{sub or 'test'}/submit?type=TEXT", f"submit page of r/{sub or 'test'}")
 
         lines, failed = [], 0

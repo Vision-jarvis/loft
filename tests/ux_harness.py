@@ -140,6 +140,8 @@ class FakeApi:
         if path == "/pigeon/brain":
             return 200, dict(summary=dict(days=14, by_kind={}, stuck_claims=0, by_subreddit=[], by_profile=[]), accounts=[],
                              team_setup=dict(version=0, product=None, subreddits=0, limits={}), events=[])
+        if path == "/extension" and method == "GET":  # the Pigeon extension gate: installed unless a test says otherwise
+            return 200, dict(installed=True, version="9.9.9", can_install=True)
         if path == "/pigeon/key" and method == "GET":
             return 200, dict(set=False, hint="")
         return 200, {"ok": True}
@@ -273,7 +275,10 @@ class Sandbox:
         self.dir = Path(tempfile.mkdtemp(prefix="pigeon-ux-"))
         self.home = self.dir / "home"
         self.home.mkdir()
-        env = dict(os.environ, PIGEON_HOME=str(self.home), PIGEON_HEADLESS="1", PYTHONUNBUFFERED="1")
+        # module-scoped sandboxes start before the per-test env fixtures, so the gate and the browser allowance are set here: these walkthroughs
+        # are about the screens, not about installing the extension or the plan's allowance
+        env = dict(os.environ, PIGEON_HOME=str(self.home), PIGEON_HEADLESS="1", PYTHONUNBUFFERED="1",
+                   PIGEON_EXTENSION_GATE="off", PIGEON_MAX_LIVE_PROFILES="50")
         env.pop("DEEPSEEK_API_KEY", None)
         self.env = env
         self.logs = [open(self.dir / "server.log", "w"), open(self.dir / "app.log", "w")]

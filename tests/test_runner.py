@@ -14,7 +14,7 @@ from pigeon.runner import create_runner, start_cloud_session
 from tests.conftest import _free_port
 from tests.test_browser import HAVE
 
-pytestmark = pytest.mark.skipif(not HAVE, reason="Camoufox browser not installed")
+pytestmark = [pytest.mark.skipif(not HAVE, reason="Camoufox browser not installed"), pytest.mark.usefixtures("any_site")]  # the session opens a local test site
 
 PAGE = b"""<html><body><h1>runner test</h1><input id=q autofocus style="width:300px;height:40px">
 <script>document.getElementById('q').addEventListener('input', e => localStorage.setItem('typed', e.target.value))</script>

@@ -3,7 +3,20 @@ import asyncio
 import json
 from pathlib import Path
 
+import pytest
+
+from pigeon import mcp_server
 from pigeon.mcp_server import server
+
+
+@pytest.fixture(autouse=True)
+def _profile(tmp_path, monkeypatch):
+    """The tools default to ./reddit_session_data, which only exists on a machine that has run a profile. A throwaway one makes these hermetic
+    (no proxy: nothing here may touch the network)."""
+    root = tmp_path / "reddit_session_data"
+    (root / "browser_data").mkdir(parents=True)
+    (root / "profile_meta.json").write_text(json.dumps({"os": "windows", "fingerprint": {"browser": "Firefox"}}))
+    monkeypatch.setattr(mcp_server, "DEFAULT_PROFILE_DIR", root)
 
 
 def _extract_result(res) -> dict:
@@ -78,10 +91,13 @@ def test_mcp_dm_dry_run():
 def test_mcp_logging_sop_configure():
     """Verify configure_logging_sop switches presets properly."""
     async def _run():
-        res = await server.call_tool("configure_logging_sop", {"preset": "stealth"})
+        res = await server.call_tool("configure_logging_sop", {"preset": "minimal"})
         result = _extract_result(res)
         assert result.get("ok") is True
-        assert result.get("active_preset") == "stealth"
+        assert result.get("active_preset") == "minimal"
+        # the old name for it still works (it was renamed, and used to fall back to "standard" without a word)
+        legacy = _extract_result(await server.call_tool("configure_logging_sop", {"preset": "stealth"}))
+        assert legacy.get("active_preset") == "minimal"
 
         # Reset back to standard
         res2 = await server.call_tool("configure_logging_sop", {"preset": "standard"})
