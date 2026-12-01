@@ -7,6 +7,8 @@ import { Login } from "./login";
 import { AuthPage } from "./ui/auth-page";
 import { ActivityPage } from "./pages/activity";
 import { OverviewPage } from "./pages/overview";
+import { ReviewPage } from "./pages/review";
+import { isTeamTab, TeamPage, type TeamTab } from "./pages/team-page";
 import { SECTION_IDS, SettingsDialog, type SectionId } from "./pages/settings";
 import { NavCtx, Shell, type Tab } from "./shell";
 import { Button } from "./ui/button";
@@ -59,30 +61,40 @@ function ConnectionLost() {
 function Signed() {
   const { s, offline } = usePigeon();
   const [tab, setTabState] = React.useState<Tab>("accounts");
+  const [teamTab, setTeamTab] = React.useState<TeamTab>("members");
   const [settings, setSettings] = React.useState<SectionId | null>(null); // Settings is a floating window over the current page
   const openSettings = (sub?: string) => {
     const sec = (SECTION_IDS.includes(sub as SectionId) ? sub : "profile") as SectionId;
     setSettings(sec);
     window.history.replaceState(null, "", `#settings/${sec}`);
   };
+  const openTeam = (sub?: string) => {
+    const t: TeamTab = isTeamTab(sub) ? sub : "members";
+    setTeamTab(t); setTabState("team");
+    window.history.replaceState(null, "", `#team/${t}`);
+  };
   React.useEffect(() => {
     const [h, sub] = window.location.hash.slice(1).split("/");
-    if (h === "team") { openSettings("members"); return; } // the old Team page
+    if (h === "team") { openTeam(sub); return; }
+    // the sections that moved from Settings to the Team page keep working as links
+    if (h === "settings" && isTeamTab(sub)) { openTeam(sub); return; }
     if (h === "settings") { openSettings(sub); return; }
-    if (["accounts", "overview", "activity"].includes(h)) setTabState(h as Tab);
+    if (["accounts", "review", "overview", "activity"].includes(h)) setTabState(h as Tab);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const setTab = (t: Tab, sub?: string) => {
-    if (t === "settings") return openSettings(sub);
+    if (t === "settings") return isTeamTab(sub) ? openTeam(sub) : openSettings(sub);
+    if (t === "team") return openTeam(sub);
     setTabState(t);
     window.history.replaceState(null, "", "#" + t);
   };
-  const closeSettings = () => { setSettings(null); window.history.replaceState(null, "", "#" + tab); };
+  const closeSettings = () => { setSettings(null); window.history.replaceState(null, "", "#" + (tab === "team" ? `team/${teamTab}` : tab)); };
   const noTeam = !s.me?.teams.length;
   if (noTeam) return <NoTeam />;
   return (
     <NavCtx.Provider value={setTab}><Shell tab={tab} setTab={setTab} banner={<ConnectionLost />}><fieldset disabled={!!offline} className="contents">
-      {!s.has_key ? <NoKey /> : tab === "accounts" ? <AccountsPage /> : tab === "activity" ? <ActivityPage /> : <OverviewPage />}
+      {!s.has_key ? <NoKey /> : tab === "accounts" ? <AccountsPage /> : tab === "review" ? <ReviewPage />
+        : tab === "activity" ? <ActivityPage /> : tab === "team" ? <TeamPage tab={teamTab} onTab={openTeam} /> : <OverviewPage />}
     </fieldset></Shell>
     <SettingsDialog section={settings} onSection={(x) => { setSettings(x); window.history.replaceState(null, "", `#settings/${x}`); }} onClose={closeSettings} /></NavCtx.Provider>
   );

@@ -115,4 +115,33 @@ def test_edit_has_no_start_page_tags_or_notes_and_keeps_an_untouched_proxy(brows
     page.fill("#e_name", "Alpha 2")
     page.click("[role=dialog] button[type=submit]")
     page.wait_for_timeout(400)
-    assert api.called("PATCH", "/profiles/1") == [{"name": "Alpha 2", "canvas": "real"}], "an untouched proxy isn't sent"
+    assert api.called("PATCH", "/profiles/1") == [{"name": "Alpha 2"}], "an untouched proxy isn't sent, and canvas isn't a setting any more"
+
+
+@needs_ui
+def test_no_identity_options_anywhere_each_account_gets_its_own_automatically(browser):
+    api = FakeApi(state())
+    api.st["host_os"] = "macos"
+    page = open_ui(browser, api)
+    page.click("main button:has-text('Add account')")
+    dlg = page.inner_text("[role=dialog]")
+    for gone in ("Canvas", "Advanced", "Operating system", "OS fingerprint", "Noise"):
+        assert gone not in dlg, gone
+    assert page.locator("[role=dialog] details").count() == 0 and page.locator("#n_canvas").count() == 0
+    page.fill("#n_name", "Main")
+    page.click("#n_go")
+    page.wait_for_timeout(400)
+    body = api.called("POST", "/profiles")[0]
+    assert (body["os"], body["canvas"]) == ("macos", "real"), "always this computer's setup; nothing for the person to choose"
+
+
+@needs_ui
+def test_there_are_no_templates_in_the_dashboard(browser):
+    api = FakeApi(state())
+    api.st["templates"] = [dict(id=7, name="EU accounts", settings=dict(proxy="http://u:p@1.2.3.4:80"))]  # an old one from the CLI
+    page = open_ui(browser, api, hash="team", width=1280)
+    page.wait_for_selector("main [role=tab]")
+    assert "Templates" not in page.inner_text("main [role=tablist]")
+    page.click("nav[aria-label='Pages'] button:has-text('Accounts')")
+    page.click("main button:has-text('Add account')")
+    assert "Template" not in page.inner_text("[role=dialog]"), "no template picker, even if the team has old templates"

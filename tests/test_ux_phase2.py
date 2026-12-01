@@ -1,5 +1,5 @@
 """Phase 2 (flows) end to end: a walk through the real dashboard against a sandbox `pigeon server` + `pigeon app --no-window`
-(ports 4600-4619, temp dir) with a real account browser: team management (invites, roles, remove + rotate, templates, runners,
+(ports 4600-4619, temp dir) with a real account browser: team management (invites, roles, remove + rotate, runners,
 backup, API key), account filters and bulk actions, typed agent settings with the unsaved-changes guard, people search, row
 progress, the connection-lost banner (the app is really stopped and started again), activity in sentences, the overview,
 the phone layout, and no classic-view links.
@@ -15,7 +15,7 @@ import pytest
 
 from pigeon.client import Client
 from tests.test_pigeon import HAVE
-from tests.ux_harness import ROOT, Sandbox, _wait, browser, needs_ui, open_settings, SETTINGS_WIN, close_settings  # noqa: F401
+from tests.ux_harness import ROOT, Sandbox, _wait, browser, needs_ui, open_settings, open_team, SETTINGS_WIN, close_settings  # noqa: F401
 
 pytestmark = [needs_ui, pytest.mark.skipif(not HAVE, reason="needs the Camoufox browser (the app launches accounts with it)")]
 
@@ -61,8 +61,8 @@ def test_phase2_walkthrough(sb, browser):
     page.click("button:text-is('Create')")
     page.wait_for_selector("[data-account='My Reddit account']")  # a new team starts with one account to connect
 
-    # ---- P2-1 team: invite (create + copy), a teammate joins, roles, remove + rotate, templates, runners, backup, API key
-    open_settings(page, "Members")
+    # ---- P2-1 team: invite (create + copy), a teammate joins, roles, remove + rotate, runners, backup, API key
+    open_team(page, "Members")
     page.select_option("select[aria-label='Role for the invite']", "member")
     page.click("button:text-is('Create invite')")
     page.click("button:text-is('Copy code')")
@@ -76,12 +76,7 @@ def test_phase2_walkthrough(sb, browser):
     page.select_option("select[aria-label='Role for bea@x.io']", "owner")
     assert "Make bea@x.io an owner?" in page.inner_text("[role=alertdialog]")
     page.click("[role=alertdialog] button:text-is('Cancel')")
-    open_settings(page, "Templates")
-    page.click("button:text-is('New template')")
-    page.fill("#t_name", "EU accounts")
-    page.click("[role=dialog] button:text-is('Save template')")
-    page.wait_for_selector("td:has-text('EU accounts')")
-    open_settings(page, "Cloud runners")
+    open_team(page, "Cloud runners")
     page.fill("#r_name", "Box")
     page.fill("#r_url", "http://127.0.0.1:1")
     page.fill("#r_key", "rk")
@@ -93,14 +88,14 @@ def test_phase2_walkthrough(sb, browser):
     open_settings(page, "Automation API")
     page.click("button:text-is('Show key')")
     assert "pigeon_" in page.inner_text(SETTINGS_WIN)
-    open_settings(page, "Members")
+    close_settings(page)
+    open_team(page, "Members")
     page.click("button[aria-label='Remove bea@x.io']")
     page.click("[role=alertdialog] button:text-is('Remove')")
     page.wait_for_selector("[role=alertdialog]:has-text('Rotate the team key now?')")
     page.click("[role=alertdialog] button:text-is('Rotate key')")
     page.wait_for_selector("[data-sonner-toast]:has-text('Key rotated')", timeout=60000)
-    assert "bea@x.io" not in page.inner_text(f"{SETTINGS_WIN} table")
-    close_settings(page)
+    assert "bea@x.io" not in page.inner_text("main table")
 
     # ---- P2-4 accounts: count line, status + tag filters, bulk tag + delete, tags in Edit
     for name, tags, proxy in (("Alpha", ["eu"], ""), ("Beta", ["us"], ""), ("Gamma", ["eu"], "http://u:p@10.1.1.1:3128")):
@@ -192,7 +187,7 @@ def test_phase2_walkthrough(sb, browser):
     body = page.inner_text("main")
     assert "removed bea@x.io from the team" in body or "removed a former member from the team" in body
     assert "profile.created" not in body and "member.role" not in body and "user " not in body
-    page.click("main button:has-text('Overview')")
+    page.click("nav button:has-text('Overview')")
     page.wait_for_selector("text=Stored data")
     body = page.inner_text("main")
     assert "Key epoch" not in body and "snapshots" not in body
@@ -202,7 +197,7 @@ def test_phase2_walkthrough(sb, browser):
     page.click("button[aria-label='More for Alpha']")
     assert "classic" not in page.inner_text("[role=menu]").lower()
     page.keyboard.press("Escape")
-    open_settings(page, "Members")
+    open_team(page, "Members")
     assert page.query_selector("a[href*='legacy']") is None
 
     assert native == [], native

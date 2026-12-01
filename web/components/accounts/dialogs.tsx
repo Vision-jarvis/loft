@@ -12,67 +12,61 @@ import { emptyProxy, parseProxyUrl, ProxyFields, proxyProblem, proxyUrl, type Pr
 import { Modal } from "../ui/dialog";
 import { Field, Input, Select, Textarea } from "../ui/field";
 
-const tagList = (v: string) => v.split(",").map((s) => s.trim()).filter(Boolean);
-const canvasFor = (os: string, host: string) => (os === host ? "real" : "noise");
+type ExtStatus = { installed: boolean; version?: string | null; can_install: boolean };
+/** Every account loads the Pigeon extension, and none can be created before it is installed: this checks, and offers to install it. */
+function useExtension(open: boolean) {
+  const [ext, setExt] = React.useState<ExtStatus | null>(null);
+  const [busy, setBusy] = React.useState(false); const [err, setErr] = React.useState("");
+  React.useEffect(() => { if (open) api<ExtStatus>("GET", "/extension").then(setExt).catch(() => setExt(null)); }, [open]);
+  async function install() {
+    setBusy(true); setErr("");
+    try { setExt(await api<ExtStatus>("POST", "/extension/install")); toast.success("Pigeon extension installed"); }
+    catch (e: any) { setErr(e?.message || "Couldn't install the extension"); }
+    setBusy(false);
+  }
+  return { ext, busy, err, install };
+}
 
-function Advanced({ os, setOs, canvas, setCanvas, host }: { os: string; setOs: (v: string) => void; canvas: string; setCanvas: (v: string) => void; host: string }) {
+function InstallExtension({ x, onClose }: { x: ReturnType<typeof useExtension>; onClose: () => void }) {
   return (
-    <details className="group rounded-md border border-line px-3 py-2">
-      <summary className="cursor-pointer select-none text-sm text-mute">Advanced: browser identity (the defaults are right for most people)</summary>
-      <div className="mt-3 grid grid-cols-2 gap-3">
-        <Field label="OS fingerprint">
-          <Select value={os} onChange={(e) => { setOs(e.target.value); setCanvas(canvasFor(e.target.value, host)); }}>
-            {["windows", "macos", "linux"].map((o) => <option key={o} value={o}>{osName(o)}{o === host ? " (this computer: best)" : ""}</option>)}
-          </Select>
-        </Field>
-        <Field label="Canvas">
-          <Select id="n_canvas" value={canvas} onChange={(e) => setCanvas(e.target.value)}>
-            <option value="noise">Noise: random on every read, any OS</option><option value="real">Real: this computer's rendering</option>
-          </Select>
-        </Field>
-      </div>
-      <p className="mt-2 text-xs text-mute">An account that uses this computer's OS shows its real canvas and fonts, which passes checkers such as Pixelscan. Other OSes need canvas noise, and Pixelscan flags that.</p>
-    </details>
+    <div className="space-y-4" id="ext_gate">
+      <p className="text-sm">Every account runs the Pigeon extension, so install it before adding one. It's a one-time step.</p>
+      {x.err && <p role="alert" className="rounded-md bg-bad-bg px-3 py-2 text-sm text-bad">{x.err}</p>}
+      {!x.ext?.can_install && x.ext && <p className="text-sm text-mute">No extension build was found. Run <code>pigeon extension install</code> after building it in <code>loft/extension</code>.</p>}
+      <div className="flex justify-end gap-2"><Button type="button" onClick={onClose}>Cancel</Button><Button id="ext_install" type="button" variant="primary" loading={x.busy} onClick={x.install}>Install the Pigeon extension</Button></div>
+    </div>
   );
 }
 
+const tagList = (v: string) => v.split(",").map((s) => s.trim()).filter(Boolean);
 export function AddAccount({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { s, act } = usePigeon();
-  const host = s.host_os;
   const [name, setName] = React.useState("");
   const [px, setPx] = React.useState<ProxyForm>(emptyProxy());
-  const [os, setOs] = React.useState(host); const [canvas, setCanvas] = React.useState("real");
   const [busy, setBusy] = React.useState(false); const [err, setErr] = React.useState("");
-  const tpl = (id: string) => {
-    const t = s.templates?.find((x) => String(x.id) === id); if (!t) return;
-    const x = t.settings as Record<string, any>;
-    setOs(x.os || host); setCanvas(x.canvas || "noise");
-    const parsed = x.proxy ? parseProxyUrl(String(x.proxy)) : null;
-    if (parsed) setPx({ ...px, ...parsed });
-  };
+  const x = useExtension(open);
   async function go() {
     const problem = proxyProblem(px);
     if (problem) return setErr(problem);
     setBusy(true);
-    const ok = await act(() => api("POST", "/profiles", { name: name.trim(), os, canvas, proxy: proxyUrl(px), proxy_name: px.name.trim(), start_url: "https://www.reddit.com/login" }), `Added ${name.trim()}`);
+    const ok = await act(() => api("POST", "/profiles", { name: name.trim(), os: s.host_os, canvas: "real", proxy: proxyUrl(px), proxy_name: px.name.trim(), start_url: "https://www.reddit.com/login" }), `Added ${name.trim()}`);
     setBusy(false); if (ok) { setName(""); setPx(emptyProxy()); setErr(""); onClose(); }
   }
   return (
     <Modal open={open} onOpenChange={(o) => !o && onClose()} title="Add an account" description="Each account gets its own browser identity that stays the same for its whole life.">
+      {x.ext && !x.ext.installed ? <InstallExtension x={x} onClose={onClose} /> :
       <form noValidate onSubmit={(e) => { e.preventDefault(); go(); }} className="space-y-4">
-        {!!s.templates?.length && <Field label="Template"><Select onChange={(e) => tpl(e.target.value)}><option value="">None</option>{s.templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</Select></Field>}
         <Field label="Name"><Input id="n_name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Reddit 1" autoFocus /></Field>
         <div className="rounded-lg border border-line p-3">
           <div className="mb-2 text-sm font-medium">Proxy <span className="font-normal text-mute">· strongly recommended, one per account</span></div>
           <ProxyFields value={px} onChange={(f) => { setPx(f); setErr(""); }} />
         </div>
-        <Advanced os={os} setOs={setOs} canvas={canvas} setCanvas={setCanvas} host={host} />
         {err && <p role="alert" className="rounded-md bg-bad-bg px-3 py-2 text-sm text-bad">{err}</p>}
         <div className="flex justify-end gap-2 pt-1">
           <Button type="button" onClick={onClose}>Cancel</Button>
           <Button id="n_go" type="submit" variant="primary" loading={busy} disabled={!name.trim()}>{busy ? "Generating identity…" : "Create"}</Button>
         </div>
-      </form>
+      </form>}
     </Modal>
   );
 }
@@ -81,6 +75,7 @@ export function AddMany({ open, onClose }: { open: boolean; onClose: () => void 
   const { s, act } = usePigeon();
   const [f, setF] = React.useState({ count: "10", name: "Reddit {n}", proxies: "", tags: "reddit", url: "" });
   const [busy, setBusy] = React.useState(false);
+  const x = useExtension(open);
   const lines = f.proxies.split("\n").filter((l) => l.trim()).length;
   async function go() {
     setBusy(true);
@@ -89,6 +84,7 @@ export function AddMany({ open, onClose }: { open: boolean; onClose: () => void 
   }
   return (
     <Modal open={open} onOpenChange={(o) => !o && onClose()} title="Add many accounts" description={`Each one gets its own identity. ${osName(s.host_os)} fingerprints use this computer's real canvas.`}>
+      {x.ext && !x.ext.installed ? <InstallExtension x={x} onClose={onClose} /> :
       <form onSubmit={(e) => { e.preventDefault(); go(); }} className="space-y-4">
         <div className="grid grid-cols-2 gap-3">
           <Field label="How many"><Input type="number" min={1} max={500} value={f.count} onChange={(e) => setF({ ...f, count: e.target.value })} /></Field>
@@ -99,17 +95,17 @@ export function AddMany({ open, onClose }: { open: boolean; onClose: () => void 
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Tags"><Input value={f.tags} onChange={(e) => setF({ ...f, tags: e.target.value })} /></Field>
-          <Field label="Start page"><Input value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} placeholder="https://" /></Field>
+          <Field label="Start page" hint="Reddit only."><Input value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} placeholder="https://www.reddit.com/login" /></Field>
         </div>
         <div className="flex justify-end gap-2"><Button type="button" onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" loading={busy}>Create {f.count}</Button></div>
-      </form>
+      </form>}
     </Modal>
   );
 }
 
 export function EditAccount({ p, onClose }: { p: Profile | null; onClose: () => void }) {
   const { act } = usePigeon(); const confirm = useConfirm();
-  const [name, setName] = React.useState(""); const [canvas, setCanvas] = React.useState("real");
+  const [name, setName] = React.useState("");
   const [px, setPx] = React.useState<ProxyForm>(emptyProxy());
   // The proxy (with its password) is fetched separately. Until it has loaded the fields and Save stay disabled, and the proxy is
   // only sent when the person changed it: an empty or failed load must never be saved as "no proxy".
@@ -118,7 +114,7 @@ export function EditAccount({ p, onClose }: { p: Profile | null; onClose: () => 
   React.useEffect(() => {
     if (!p) return;
     let live = true;
-    setName(p.name); setCanvas(p.canvas); setPx(emptyProxy()); setErr("");
+    setName(p.name); setPx(emptyProxy()); setErr("");
     setProxy({ state: "loading", orig: "", origName: "" });
     api<{ proxy: string; name?: string }>("GET", `/profiles/${p.id}/proxy`)
       .then((r) => {
@@ -131,7 +127,7 @@ export function EditAccount({ p, onClose }: { p: Profile | null; onClose: () => 
   }, [p]);
   if (!p) return null;
   const save = async () => {
-    const body: Record<string, unknown> = { name: name.trim(), canvas };
+    const body: Record<string, unknown> = { name: name.trim() };
     if (proxy.state === "ok") {
       const problem = proxyProblem(px);
       if (problem) return setErr(problem);
@@ -145,14 +141,13 @@ export function EditAccount({ p, onClose }: { p: Profile | null; onClose: () => 
       act(() => api("DELETE", `/profiles/${p.id}`), `Deleted ${p.name}`).then((ok) => ok && onClose());
   };
   return (
-    <Modal open onOpenChange={(o) => !o && onClose()} title={`Edit ${p.name}`} description={`The ${osName(p.os)} fingerprint stays the same for this account's whole life.`}>
+    <Modal open onOpenChange={(o) => !o && onClose()} title={`Edit ${p.name}`} description="This account keeps its own browser identity for its whole life.">
       <form noValidate onSubmit={(e) => { e.preventDefault(); save(); }} className="space-y-4">
         <Field label="Name"><Input id="e_name" value={name} onChange={(e) => setName(e.target.value)} /></Field>
         <div className="rounded-lg border border-line p-3">
           <div className="mb-2 text-sm font-medium">Proxy <span className="font-normal text-mute">{proxy.state === "loading" ? "· loading the saved proxy…" : proxy.state === "error" ? "· couldn't load it, so it will be left as it is" : "· leave the host empty to use your own IP"}</span></div>
           <ProxyFields value={px} onChange={(f) => { setPx(f); setErr(""); }} disabled={proxy.state !== "ok"} />
         </div>
-        <Field label="Canvas"><Select value={canvas} onChange={(e) => setCanvas(e.target.value)}><option value="noise">Noise</option><option value="real">Real</option></Select></Field>
         {err && <p role="alert" className="rounded-md bg-bad-bg px-3 py-2 text-sm text-bad">{err}</p>}
         <div className="flex items-center gap-2 pt-1">
           <Button type="button" variant="danger" onClick={del}>Delete</Button>

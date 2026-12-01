@@ -16,7 +16,7 @@ from pigeon.agent.agent import Agent
 from pigeon.agent.state import State
 from pigeon.desktop import make_app
 from tests.conftest import FP
-from tests.ux_harness import FakeApi, browser, lead, needs_ui, open_drawer, open_ui, profile, state, status, open_settings, SETTINGS_WIN, close_settings  # noqa: F401
+from tests.ux_harness import FakeApi, browser, lead, needs_ui, open_drawer, open_ui, profile, state, status, open_settings, open_team, SETTINGS_WIN, close_settings  # noqa: F401
 
 
 # ------------------------------------------------------------------ backend
@@ -285,7 +285,7 @@ def test_p0_5_owner_role_change_and_force_unlock_confirm(browser):
     page.click("[role=alertdialog] button:has-text('Force unlock')")
     page.wait_for_timeout(300)
     assert api.called("POST", "/profiles/1/unlock")
-    open_settings(page, "Members")
+    open_team(page, "Members")
     page.select_option("select[aria-label='Role for bea@x.io']", "owner")
     dlg = page.wait_for_selector("[role=alertdialog]")
     assert "bea@x.io" in dlg.inner_text()

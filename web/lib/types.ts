@@ -34,3 +34,7 @@ export type Overview = {
   bytes: number; versions: number; open_invites: number; key_epoch: number; rotating: boolean; last_rotation: number | null;
   recent: { at: number; email: string | null; action: string; detail: string }[];
 };
+
+/** A draft message waiting for approval, from any account (GET /review). */
+export type ReviewDraft = { profile_id: number; account: string; username: string; subreddit: string; fit: number; reason: string; message: string; status: string };
+export type Review = { drafts: ReviewDraft[]; not_here: string[] };

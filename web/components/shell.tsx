@@ -1,5 +1,5 @@
 "use client";
-import { ChevronsUpDown, LayoutDashboard, LogOut, Menu as MenuIcon, Settings, UserRound, X } from "lucide-react";
+import { ChevronsUpDown, History, Inbox, LayoutDashboard, LogOut, Menu as MenuIcon, Palette, Settings, Terminal, UserRound, Users, X } from "lucide-react";
 import * as React from "react";
 import { api } from "@/lib/api";
 import { usePigeon } from "@/lib/store";
@@ -9,13 +9,14 @@ import { IconButton } from "./ui/button";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/dropdown";
 import { glow } from "./ui/glow";
 import { TeamSwitcher } from "./team-switcher";
+import { useReviewCount } from "./pages/review";
 
-export type Tab = "accounts" | "overview" | "activity" | "settings";
+export type Tab = "accounts" | "review" | "overview" | "activity" | "team" | "settings";
 /** Go to another page from anywhere (e.g. the Share dialog's "Invite someone"). */
 export const NavCtx = React.createContext<(t: Tab, section?: string) => void>(() => {});
 export const useNav = () => React.useContext(NavCtx);
-const ICONS = { accounts: UserRound, overview: LayoutDashboard, activity: LayoutDashboard, settings: Settings };
-const LABEL: Record<Tab, string> = { accounts: "Accounts", overview: "Overview", activity: "Activity history", settings: "Settings" };
+const ICONS = { accounts: UserRound, review: Inbox, overview: LayoutDashboard, activity: History, team: Users, settings: Settings };
+const LABEL: Record<Tab, string> = { accounts: "Accounts", review: "Review", overview: "Overview", activity: "Activity", team: "Team", settings: "Settings" };
 
 const Brand = () => (
   <div className="flex items-center gap-2.5 px-2 text-lg font-semibold tracking-tight">
@@ -24,10 +25,12 @@ const Brand = () => (
 );
 
 /** Sidebar on desktop; on phones a compact top bar whose menu holds the same things (pages, team, sign out). */
-export function Shell({ tab, setTab, banner, children }: { tab: Tab; setTab: (t: Tab) => void; banner?: React.ReactNode; children: React.ReactNode }) {
+export function Shell({ tab, setTab, banner, children }: { tab: Tab; setTab: (t: Tab, sub?: string) => void; banner?: React.ReactNode; children: React.ReactNode }) {
   const { s, act, canAdmin } = usePigeon();
   const [open, setOpen] = React.useState(false);
-  const tabs: Tab[] = ["accounts", ...(canAdmin ? (["overview"] as Tab[]) : [])]; // Activity history is its own page, opened from the Overview (it highlights Overview) // Settings (incl. the team) opens from the account menu
+  // Every page is one click from here. Overview and Activity are for owners and admins (the history is theirs to read).
+  const tabs: Tab[] = ["accounts", "review", ...(canAdmin ? (["overview", "activity"] as Tab[]) : []), "team"];
+  const reviewing = useReviewCount();
   const go = (t: Tab) => { setTab(t); setOpen(false); };
 
   const nav = (
@@ -35,9 +38,10 @@ export function Shell({ tab, setTab, banner, children }: { tab: Tab; setTab: (t:
       {tabs.map((t) => {
         const I = ICONS[t];
         return (
-          <button key={t} onClick={() => go(t)} aria-current={tab === t || (t === "overview" && tab === "activity") ? "page" : undefined}
-            className={cn("flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left font-medium text-ink2 transition-colors hover:bg-hover", (tab === t || (t === "overview" && tab === "activity")) && "bg-line text-ink")}>
+          <button key={t} onClick={() => go(t)} aria-current={tab === t ? "page" : undefined}
+            className={cn("flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left font-medium text-ink2 transition-colors hover:bg-hover", tab === t && "bg-line text-ink")}>
             <I className="size-4" aria-hidden /> {LABEL[t]}
+            {t === "review" && !!reviewing && <span data-count className="ml-auto grid h-5 min-w-5 place-items-center rounded-full bg-ink px-1.5 text-xs font-medium tabular-nums text-on-ink">{reviewing}</span>}
           </button>
         );
       })}
@@ -60,7 +64,9 @@ export function Shell({ tab, setTab, banner, children }: { tab: Tab; setTab: (t:
           </button>
         </MenuTrigger>
         <MenuContent side="top" align="start" className="w-56">
-          <MenuItem onSelect={() => go("settings")}><Settings className="size-4" aria-hidden /> Settings</MenuItem>
+          <MenuItem onSelect={() => { setTab("settings", "profile"); setOpen(false); }}><Settings className="size-4" aria-hidden /> Settings</MenuItem>
+          <MenuItem onSelect={() => { setTab("settings", "appearance"); setOpen(false); }}><Palette className="size-4" aria-hidden /> Appearance</MenuItem>
+          <MenuItem onSelect={() => { setTab("settings", "automation"); setOpen(false); }}><Terminal className="size-4" aria-hidden /> Automation API</MenuItem>
           <MenuSeparator />
           <MenuItem onSelect={signOut}><LogOut className="size-4" aria-hidden /> Sign out</MenuItem>
         </MenuContent>

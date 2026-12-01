@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from tests.test_pigeon import HAVE
-from tests.ux_harness import Sandbox, browser, needs_ui, open_settings, SETTINGS_WIN, close_settings  # noqa: F401
+from tests.ux_harness import Sandbox, browser, needs_ui, open_settings, open_team, SETTINGS_WIN, close_settings  # noqa: F401
 
 pytestmark = [needs_ui, pytest.mark.skipif(not HAVE, reason="needs the Camoufox browser (the app launches accounts with it)")]
 SHOTS = Path(os.environ.get("PIGEON_UX_SHOTS") or Path(tempfile.gettempdir()) / "pigeon-ux-shots")  # overwritten each run
@@ -116,16 +116,20 @@ def test_phase1_every_screen(ready, browser, width, dark):
         assert page.query_selector_all("#pg input[type=checkbox]") == [], t
     page.keyboard.press("Escape")
 
-    for label in ("Overview",):  # activity is the Overview's history panel now
+    for label in ("Review", "Overview", "Activity"):  # every sidebar page
         nav(label)
         page.wait_for_selector(f"main h1:text-is('{label}')")
         page.wait_for_selector("[data-skeleton]", state="detached")
         check(page, f"{label.lower()}-{tag}")
-    for sec in ("Personal", "Appearance", "Members", "Templates", "Cloud runners", "Automation API", "Teams"):
-        open_settings(page, sec)  # the team lives in Settings now: every section is checked like any other screen
+    for sec in ("Personal", "Appearance", "Automation API"):
+        open_settings(page, sec)  # the personal settings window
         page.wait_for_timeout(300)
         check(page, f"settings-{sec.lower().replace(' ', '-')}-{tag}")
     close_settings(page)
+    for tab in ("Members", "Cloud runners", "Activity log"):  # the Team page, every tab
+        open_team(page, tab)
+        page.wait_for_timeout(300)
+        check(page, f"team-{tab.lower().replace(' ', '-')}-{tag}")
 
     assert errors == [], errors
     ctx.close()

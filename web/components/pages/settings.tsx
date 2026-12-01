@@ -1,6 +1,6 @@
 "use client";
 import * as D from "@radix-ui/react-dialog";
-import { Building2, Cloud, LayoutTemplate, Laptop, LogOut, Moon, Palette, Pencil, ShieldCheck, Sun, Terminal, UserRound, Users, X } from "lucide-react";
+import { Laptop, LogOut, Moon, Palette, Pencil, Sun, Terminal, UserRound, X } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -12,20 +12,16 @@ import { Button, IconButton } from "../ui/button";
 import { Switch } from "../ui/checkbox";
 import { Input, Select } from "../ui/field";
 import { SettingsGroup, SettingsNav, SettingsNavItem, SettingsNavSeparator, SettingsPane, SettingsPanel, SettingsRow, SettingsSegmented } from "../ui/settings-panel";
-import { Automation, InPane, Invites, Members, OtherTeams, Runners, Templates } from "./team";
+import { Automation, InPane, Invites, Members } from "./team";
 
-export type SectionId = "profile" | "appearance" | "logging" | "members" | "templates" | "runners" | "automation" | "teams";
+export type SectionId = "profile" | "appearance" | "automation";
 type Def = { id: SectionId; label: string; group: string; icon: typeof UserRound; description: string; admin?: boolean };
 
+/** Personal and this-computer settings. Everything about the team (members, runners, the activity log) is on the Team page. */
 const SECTIONS: Def[] = [
   { id: "profile", label: "Personal", group: "you", icon: UserRound, description: "Who you're signed in as, on this computer." },
   { id: "appearance", label: "Appearance", group: "you", icon: Palette, description: "Saved on this computer." },
-  { id: "logging", label: "Activity log", group: "team", icon: ShieldCheck, description: "Choose what the team's accounts record in the activity history." },
-  { id: "members", label: "Members", group: "team", icon: Users, description: "Who's in this team and what they can do." },
-  { id: "templates", label: "Templates", group: "team", icon: LayoutTemplate, description: "Starting settings for new accounts. Stored encrypted." },
-  { id: "runners", label: "Cloud runners", group: "team", icon: Cloud, description: "Servers that run accounts for you, viewable from any browser or phone." },
   { id: "automation", label: "Automation API", group: "computer", icon: Terminal, description: "Scripts on this computer can manage accounts through a local API." },
-  { id: "teams", label: "Teams", group: "teams", icon: Building2, description: "Join another team with an invite code, or start a new one. Switch teams from the menu at the top of the sidebar." },
 ];
 export const SECTION_IDS = SECTIONS.map((x) => x.id);
 
@@ -110,7 +106,7 @@ type LoggingOptions = {
 };
 
 /** What the team's accounts write to the activity history. The options, wording and presets all come from the server. */
-function ActivityLogPane() {
+export function ActivityLogPane() {
   const { canAdmin } = usePigeon();
   const [opts, setOpts] = React.useState<LoggingOptions | null>(null);
   const [cfg, setCfg] = React.useState<LoggingConfig | null>(null);
@@ -171,7 +167,7 @@ function ActivityLogPane() {
   );
 }
 
-function MembersPane() {
+export function MembersPane() {
   const { canAdmin } = usePigeon();
   return <>{canAdmin ? <Invites /> : <Callout>Only owners and admins can invite people or change roles.</Callout>}<Members /></>;
 }
@@ -182,8 +178,7 @@ export function SettingsDialog({ section, onSection, onClose }: { section: Secti
   const shown = SECTIONS.filter((x) => !x.admin || canAdmin);
   const cur = shown.some((x) => x.id === section) ? (section as SectionId) : "profile";
   const body: Record<SectionId, React.ReactNode> = {
-    profile: <Profile />, appearance: <Appearance />, logging: <ActivityLogPane />, members: <MembersPane />,
-    templates: <Templates />, runners: <Runners />, automation: <Automation />, teams: <OtherTeams />,
+    profile: <Profile />, appearance: <Appearance />, automation: <Automation />,
   };
   return (
     <D.Root open={section !== null} onOpenChange={(o) => !o && onClose()}>

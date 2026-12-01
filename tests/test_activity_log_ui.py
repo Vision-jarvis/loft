@@ -8,7 +8,7 @@ Run:  cd web && npm run build && cd .. && uv run pytest tests/test_activity_log_
 import re
 
 from pigeon.logging_sop import DEFAULT_LOGGING_CONFIG, LOGGING_PRESETS, logging_options
-from tests.ux_harness import SETTINGS_WIN, FakeApi, browser, needs_ui, open_settings, open_ui, state  # noqa: F401
+from tests.ux_harness import FakeApi, browser, needs_ui, open_team, open_ui, state  # noqa: F401
 
 pytestmark = [needs_ui]
 
@@ -21,50 +21,50 @@ def api_with_logging():
 
 
 def pane(page):
-    return page.inner_text(f"{SETTINGS_WIN} [data-settings-section]:visible")
+    return page.inner_text("main")
 
 
 def test_settings_page_is_plain_and_comes_from_the_server(browser):
     page = open_ui(browser, api_with_logging())
-    open_settings(page, "Activity log")
-    page.wait_for_selector(f"{SETTINGS_WIN} #log_preset")
+    open_team(page, "Activity log")
+    page.wait_for_selector("main #log_preset")
     text = pane(page)
     for label in [o["label"] for g in logging_options()["groups"] for o in g["options"]]:
         assert label in text, f"{label!r} comes from the server"
     for jargon in ("SOP", "Governor", "DOM", "WebGL", "Micro", "Stealth", "Loading"):
         assert jargon not in text, f"no {jargon!r}"
-    opts = page.eval_on_selector_all(f"{SETTINGS_WIN} #log_preset option", "els => els.map(e => e.textContent)")
+    opts = page.eval_on_selector_all(f"main #log_preset option", "els => els.map(e => e.textContent)")
     assert opts == [p["label"] for p in logging_options()["presets"]]
-    assert page.is_disabled(f"{SETTINGS_WIN} button:text-is('Save')"), "nothing to save until something changes"
+    assert page.is_disabled(f"main button:text-is('Save')"), "nothing to save until something changes"
 
 
 def test_preset_then_save_sends_the_preset_values(browser):
     api = api_with_logging()
     page = open_ui(browser, api)
-    open_settings(page, "Activity log")
-    page.select_option(f"{SETTINGS_WIN} #log_preset", "full")
-    page.click(f"{SETTINGS_WIN} button:text-is('Save')")
+    open_team(page, "Activity log")
+    page.select_option(f"main #log_preset", "full")
+    page.click(f"main button:text-is('Save')")
     page.wait_for_selector("text=Activity log settings saved for the team")
     assert api.called("PUT", "/logging") == [{"config": LOGGING_PRESETS["full"]}]
-    assert page.is_disabled(f"{SETTINGS_WIN} button:text-is('Save')")
+    assert page.is_disabled(f"main button:text-is('Save')")
 
 
 def test_one_switch_makes_it_custom_and_discard_undoes_it(browser):
     page = open_ui(browser, api_with_logging())
-    open_settings(page, "Activity log")
-    page.click(f"{SETTINGS_WIN} [role=switch][aria-label='Upvotes']")
-    assert page.input_value(f"{SETTINGS_WIN} #log_preset") == "custom"
-    page.click(f"{SETTINGS_WIN} button:text-is('Discard')")
-    assert page.input_value(f"{SETTINGS_WIN} #log_preset") == "standard"
+    open_team(page, "Activity log")
+    page.click(f"main [role=switch][aria-label='Upvotes']")
+    assert page.input_value(f"main #log_preset") == "custom"
+    page.click(f"main button:text-is('Discard')")
+    assert page.input_value(f"main #log_preset") == "standard"
 
 
 def test_a_failed_save_says_so_once(browser):
     api = api_with_logging()
     api.routes[r"PUT /logging"] = (500, {"detail": "database is locked"})
     page = open_ui(browser, api)
-    open_settings(page, "Activity log")
-    page.select_option(f"{SETTINGS_WIN} #log_preset", "full")
-    page.click(f"{SETTINGS_WIN} button:text-is('Save')")
+    open_team(page, "Activity log")
+    page.select_option(f"main #log_preset", "full")
+    page.click(f"main button:text-is('Save')")
     page.wait_for_selector("text=Couldn't save")
     page.wait_for_timeout(300)
     assert page.locator("text=database is locked").count() == 1, "one error, in the toast, not a box as well"
