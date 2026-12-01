@@ -3,15 +3,17 @@ import { EMPTY_AGENT } from '../../lib/storage';
 import { useLeads, useStore } from '../../lib/useStore';
 import ReviewTab from './tabs/ReviewTab';
 import RunTab from './tabs/RunTab';
+import ScoutTab from './tabs/ScoutTab';
 import SettingsTab from './tabs/SettingsTab';
 import SetupTab from './tabs/SetupTab';
 import WarmupTab from './tabs/WarmupTab';
 import { ConfirmProvider } from './ui';
 
-export type TabId = 'home' | 'review' | 'setup' | 'warmup' | 'settings';
+export type TabId = 'home' | 'review' | 'scout' | 'setup' | 'warmup' | 'settings';
 const TABS: [TabId, string][] = [
   ['home', 'Home'],
   ['review', 'Review'],
+  ['scout', 'Scout'],
   ['setup', 'Setup'],
   ['warmup', 'Warm-up'],
 ];
@@ -20,7 +22,7 @@ const OLD: Record<string, TabId> = { run: 'home', leads: 'review', comments: 're
 const readTab = (): TabId => {
   try {
     const v = localStorage.getItem(KEY) ?? 'home';
-    return (OLD[v] ?? (['home', 'review', 'setup', 'warmup', 'settings'].includes(v) ? v : 'home')) as TabId;
+    return (OLD[v] ?? (['home', 'review', 'scout', 'setup', 'warmup', 'settings'].includes(v) ? v : 'home')) as TabId;
   } catch {
     return 'home';
   }
@@ -72,6 +74,7 @@ export default function App() {
         <main>
           {tab === 'home' && <RunTab goto={setTab} />}
           {tab === 'review' && <ReviewTab goto={setTab} />}
+          {tab === 'scout' && <ScoutTab goto={setTab} />}
           {tab === 'setup' && <SetupTab />}
           {tab === 'warmup' && <WarmupTab goto={setTab} />}
           {tab === 'settings' && <SettingsTab />}

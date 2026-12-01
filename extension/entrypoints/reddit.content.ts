@@ -1,5 +1,5 @@
 import { defineContentScript } from 'wxt/utils/define-content-script';
-import type { CommentData, DmResult, PostData } from '../lib/types';
+import type { CommentData, DmResult, PostData, ReadMeta } from '../lib/types';
 import { GhostCursor } from '../lib/page/cursor';
 import { deepQueryAll, editorText, findClickables, inViewport, isVisible, pageText, typeInto, typoLog } from '../lib/page/dom';
 import { AbortError, clamp, lognormal, pick, rand, setAborted, sleep, smoothScrollBy, waitFor } from '../lib/page/human';
@@ -40,13 +40,31 @@ async function browse(maxPosts: number, seconds: number): Promise<PostData[]> {
 }
 
 // ------------------------------------------------------------------ read an opened post + comments
-async function readPost(): Promise<{ post: PostData | null; comments: CommentData[] }> {
+const LOCKED = /this thread is locked|comments? (are|is) locked|new comments cannot be posted|archived post|thread has been archived/i;
+const REMOVED = /^\[(removed|deleted)\]$|removed by (the )?moderators|sorry, this post was (removed|deleted)/i;
+const wordCount = (s: string) => (s.trim() ? s.trim().split(/\s+/).length : 0);
+
+/**
+ * Read an opened thread. Default (skim): four scroll passes, as before. Deep: reading time follows how much text is actually on screen
+ * (people read ~200-260 wpm and skim comments), more passes for bigger threads, the odd scroll back up to re-read, and a report of what
+ * was really read so the brain can refuse to reply to something it only glanced at.
+ */
+async function readPost(opts: { deep?: boolean; me?: string } = {}): Promise<{ post: PostData | null; comments: CommentData[]; meta: ReadMeta }> {
+  const started = Date.now();
   await waitFor(() => readPosts()[0], 8000);
   const post = readPosts()[0] ?? null;
-  await sleep(readTime(((post?.title ?? '') + (post?.body ?? '')).slice(0, 400)));
+  await sleep(readTime(((post?.title ?? '') + (post?.body ?? '')).slice(0, opts.deep ? 1200 : 400)));
   const comments = new Map<string, CommentData>();
-  for (let i = 0; i < 4; i++) {
-    for (const c of readComments()) if (isHuman(c.author) && c.depth <= 2) comments.set(c.id, c);
+  const maxDepth = opts.deep ? 3 : 2;
+  const collect = () => { for (const c of readComments()) if (isHuman(c.author) && c.depth <= maxDepth) comments.set(c.id, c); };
+  const total = post?.comments ?? 0;
+  const maxPasses = opts.deep ? clamp(Math.ceil(total / 6), 4, 14) : 4;
+  const wordsNow = () => wordCount(`${post?.title ?? ''} ${post?.body ?? ''}`) + [...comments.values()].reduce((n, c) => n + wordCount(c.text), 0);
+  // skim speed: ~230 wpm for the post, comments skimmed at about half the effort
+  const needMs = () => clamp(t((wordCount(`${post?.title ?? ''} ${post?.body ?? ''}`) / 230 + [...comments.values()].reduce((n, c) => n + wordCount(c.text), 0) / 420) * 60_000, 0.25) * persona.patience, 7000, 130_000);
+
+  for (let pass = 0; pass < maxPasses; pass++) {
+    collect();
     const els = (deepQueryAll('shreddit-comment') as HTMLElement[]).filter(inViewport);
     if (els.length) {
       const target = pick(els);
@@ -54,11 +72,27 @@ async function readPost(): Promise<{ post: PostData | null; comments: CommentDat
       await cursor.linger(readTime((target.textContent ?? '').slice(0, 300)));
     }
     if (Math.random() < 0.05) await cursor.idleClick();
-    await smoothScrollBy(lognormal(560, 0.38));
+    // now and then go back up to re-read something, like a person checking what a reply was replying to
+    await smoothScrollBy(opts.deep && pass > 1 && Math.random() < 0.12 ? -lognormal(420, 0.35) : lognormal(560, 0.38));
     await sleep(t(900, 0.55));
+    // deep: keep going past the minimum passes until enough time has gone into the text that is there, and most of the thread was seen
+    if (opts.deep && pass + 1 >= 4 && Date.now() - started >= needMs() && comments.size >= Math.min(total, 12)) break;
   }
-  for (const c of readComments()) if (isHuman(c.author) && c.depth <= 2) comments.set(c.id, c);
-  return { post, comments: [...comments.values()].slice(0, 40) };
+  collect();
+  const body = post?.body ?? '';
+  const page = pageText();
+  const meta: ReadMeta = {
+    seconds: Math.round((Date.now() - started) / 1000),
+    commentsSeen: comments.size,
+    commentsTotal: total,
+    words: wordsNow(),
+    locked: LOCKED.test(page),
+    archived: /archived post|thread has been archived/i.test(page),
+    removed: REMOVED.test(body.trim()) || REMOVED.test(post?.title ?? ''),
+    mine: !!opts.me && [...comments.values()].some((c) => c.author.toLowerCase() === opts.me!.toLowerCase()),
+    ageHours: post?.created ? Math.max(0, (Date.now() - post.created) / 3_600_000) : undefined,
+  };
+  return { post, comments: [...comments.values()].slice(0, opts.deep ? 60 : 40), meta };
 }
 
 // ------------------------------------------------------------------ click a link (navigates asynchronously)
@@ -472,7 +506,7 @@ async function handle(msg: any): Promise<unknown> {
       }
       case 'typoLog': return { ok: true, log: typoLog.splice(0) };
       case 'browse': return { ok: true, posts: await browse(msg.maxPosts ?? 25, msg.seconds ?? 35) };
-      case 'readPost': return { ok: true, ...(await readPost()) };
+      case 'readPost': return { ok: true, ...(await readPost({ deep: !!msg.deep, me: msg.me })) };
       case 'clickLink': return clickLinkAsync(msg.hrefIncludes);
       case 'upvote': return upvote(msg.scope, msg.permalink);
       case 'join': return join();

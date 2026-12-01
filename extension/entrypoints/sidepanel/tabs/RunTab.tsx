@@ -76,12 +76,13 @@ export default function RunTab({ goto }: { goto: (t: string) => void }) {
       <div className="card run-card">
         <h3>Run the agent</h3>
         <div className="seg mb-8">
-          {([['full', 'Autopilot'], ['find', 'Find leads'], ['dm', 'Send DMs'], ['warmup', 'Warm-up plan']] as [RunMode, string][]).map(([m, l]) => (
+          {([['full', 'Autopilot'], ['read', 'Read & reply'], ['find', 'Find leads'], ['dm', 'Send DMs'], ['warmup', 'Warm-up plan']] as [RunMode, string][]).map(([m, l]) => (
             <button key={m} className={mode === m ? 'on' : ''} aria-pressed={mode === m} onClick={() => setMode(m)}>{l}</button>
           ))}
         </div>
         <div className="mut small mb-8">
           {mode === 'full' && 'Browses your subreddits like a person, scores everyone it reads, upvotes relevant posts and writes DM drafts. Only messages you approved are sent, within your daily limit.'}
+          {mode === 'read' && 'Reads threads like a person: opens the ones you could help in, reads the post and the comments, works out what the poster needs and what is already said, then drafts a reply. Nothing is posted until you approve it.'}
           {mode === 'find' && 'Browses and scores only. Nothing is sent. Review leads in Review.'}
           {mode === 'dm' && 'Only sends messages you already approved.'}
           {mode === 'warmup' && 'Runs today\'s part of your warm-up plan: reading, upvotes, joins, comments and posts. Build the plan in Warm-up.'}

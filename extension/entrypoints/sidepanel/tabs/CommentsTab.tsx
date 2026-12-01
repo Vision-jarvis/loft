@@ -38,6 +38,7 @@ export default function CommentsTab({ compact }: { compact?: boolean } = {}) {
         <div className="item" key={o.id}>
           <div className="t">{o.title}</div>
           <div className="why small">r/{o.subreddit} · u/{o.author} · {o.why}</div>
+          {o.read && <div className="mut small mb-4">What it read: {o.read}</div>}
           <textarea aria-label={`Comment draft for "${o.title}"`} value={o.draft} onChange={(e) => setOpps(opps.map((x) => (x.id === o.id ? { ...x, draft: e.target.value } : x)))} />
           <div className="row">
             <button className="btn sm approve" disabled={!!busy} onClick={() => post(o.id)}>{busy === o.id ? 'Posting…' : 'Approve & post'}</button>

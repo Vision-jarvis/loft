@@ -24,6 +24,12 @@ export interface Settings {
   aiGuidance: string; // extra instructions appended to the DM-writer prompt
   autoSchedule: boolean; // run sessions on a schedule inside active hours
   sessionsPerDay: number;
+  // Reader brain
+  readerComments: boolean; // draft a comment after reading a thread worth answering
+  readerMaxComments: number; // comment drafts per session
+  // Scout backend (finds leads without any Reddit login; empty = run the scout inside the browser, still logged out)
+  scoutUrl: string;
+  scoutToken: string;
 }
 
 export interface Product {
@@ -75,9 +81,16 @@ export interface Lead {
   status: LeadStatus;
   message?: string;
   error?: string;
-  source: 'browse' | 'page' | 'csv';
+  source: 'browse' | 'page' | 'csv' | 'scout';
   createdAt: number;
   sentAt?: number;
+  // set by the scout (see lib/scout)
+  signal?: Signal;
+  grade?: Grade;
+  problem?: string; // the problem (from the problem map) this person has
+  specifics?: string[]; // concrete things they wrote (names, numbers, places): what makes a message read as human
+  postedAt?: number; // when the post/comment was written (epoch ms)
+  comment?: string; // a public reply drafted for their post (the extension turns it into a comment draft)
 }
 
 export interface Template {
@@ -96,6 +109,7 @@ export interface Opportunity {
   why: string;
   status: 'pending' | 'posted' | 'skipped' | 'failed';
   createdAt: number;
+  read?: string; // what the reader brain understood about the thread before writing (shown under the draft)
 }
 
 export interface PostIdea {
@@ -104,6 +118,7 @@ export interface PostIdea {
   title: string;
   body: string;
   angle: string;
+  problemId?: string; // the problem this post is about
 }
 
 export interface Stats {
@@ -124,7 +139,7 @@ export interface AgentState {
   lastError?: string; // why the last session ended early, shown on the run card
 }
 
-export type RunMode = 'full' | 'find' | 'dm' | 'warmup';
+export type RunMode = 'full' | 'find' | 'dm' | 'warmup' | 'read';
 
 export interface LogLine {
   t: number;
@@ -151,6 +166,7 @@ export interface PostData {
   score: number;
   comments: number;
   body: string;
+  created?: number; // epoch ms when the post was made, when the page says
 }
 
 export interface CommentData {
@@ -262,4 +278,89 @@ export interface WarmupItem {
   status: 'pending' | 'posted' | 'skipped' | 'failed';
   error?: string;
   createdAt: number;
+}
+
+// ---- Reader brain: reading a thread before replying
+export interface ReadMeta {
+  seconds: number; // time actually spent on the thread
+  commentsSeen: number;
+  commentsTotal: number; // what the post header says
+  words: number; // words of post + comments that were on screen
+  locked: boolean;
+  archived: boolean;
+  removed: boolean;
+  mine: boolean; // the user's own account already commented here
+  ageHours?: number; // age of the post when known
+}
+
+export interface ThreadRead {
+  gist: string; // what the thread is about, one sentence
+  need: string; // what the poster actually wants (not what they typed)
+  answered: string[]; // points the existing comments already cover
+  gaps: string[]; // what nobody has said yet
+  norms: string; // tone and length this thread tolerates
+  worthReplying: boolean;
+  angle: string; // the one thing our reply should do
+  risk: string; // why NOT to reply (promo-hostile, crisis, locked-in argument), '' if none
+}
+
+export interface ReadRecord {
+  id: string; // post permalink
+  at: number;
+  subreddit: string;
+  title: string;
+  seconds: number;
+  commentsSeen: number;
+  outcome: 'drafted' | 'skipped' | 'read-only';
+  why: string;
+}
+
+// ---- Scout: the headless lead finder (no cursor, no tab: it only asks Reddit's JSON and the model)
+export type Signal = 'stated' | 'situation' | 'comment';
+export type Grade = 'good' | 'maybe' | 'long';
+
+export interface Problem {
+  id: string;
+  statement: string; // the problem, one plain sentence
+  who: string; // who has it
+  severity: number; // 1-5, how much it hurts
+  theirWords: string[]; // how a sufferer would TITLE a post
+  situations: string[]; // what people post while in the situation without naming the pain
+  names: string[]; // competitors, tools, platforms, places
+  subs: string[]; // where they would post
+  enabled: boolean;
+}
+
+export interface ProblemMap {
+  icp: string; // the ICP this was built from
+  reasoning: string; // the model's own notes on who these people are and what goes wrong
+  problems: Problem[];
+  excludes: string[]; // patterns that look like a fit but are not (vendors, advice posts, slang)
+  builtAt: number;
+}
+
+export interface ScoutConfig {
+  icp: string; // empty = use the product's ICP
+  days: number; // only posts from the last N days
+  maxSearches: number;
+  maxProspects: number; // stop once this many graded leads were saved
+  mineComments: boolean; // read the best threads and take commenters who show the situation
+  expand: boolean; // find more people like the best ones
+  writeMessages: boolean; // write comment + DM drafts for good/maybe leads
+}
+
+export interface ScoutState {
+  running: boolean;
+  phase: string;
+  startedAt: number;
+  finishedAt: number;
+  searches: { done: number; total: number };
+  candidates: number; // posts that survived the cheap filter
+  read: number; // candidates the model graded
+  found: { good: number; maybe: number; long: number };
+  written: number;
+  error?: string;
+  note?: string; // e.g. "3 searches hit the 100 cap"
+  jobId?: string; // set while the backend is running this scout
+  where?: 'backend' | 'browser';
 }

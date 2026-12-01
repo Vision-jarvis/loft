@@ -22,6 +22,7 @@ export function readPosts(): PostData[] {
       score: num(attr(el, 'score')),
       comments: num(attr(el, 'comment-count')),
       body: (el.querySelector('[slot="text-body"]') as HTMLElement | null)?.innerText?.trim() ?? '',
+      created: Date.parse(attr(el, 'created-timestamp')) || undefined,
     });
   }
   if (out.length) return out;
@@ -37,6 +38,7 @@ export function readPosts(): PostData[] {
       score: num(attr(el, 'data-score')),
       comments: num(attr(el, 'data-comments-count')),
       body: (el.querySelector('.usertext-body') as HTMLElement | null)?.innerText?.trim() ?? '',
+      created: num(attr(el, 'data-timestamp')) || undefined,
     });
   }
   return out;

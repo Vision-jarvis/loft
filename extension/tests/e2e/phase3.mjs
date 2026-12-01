@@ -88,7 +88,7 @@ await full({
 });
 await open();
 const labels = await panel.locator('nav.tabs button').allInnerTexts();
-assert.deepEqual(labels.map((l) => l.replace(/\d+$/, '').trim()), ['Home', 'Review', 'Setup', 'Warm-up']);
+assert.deepEqual(labels.map((l) => l.replace(/\d+$/, '').trim()), ['Home', 'Review', 'Scout', 'Setup', 'Warm-up']);
 for (const b of await panel.locator('nav.tabs button').all()) { const bb = await b.boundingBox(); assert.ok(bb.x >= 0 && bb.x + bb.width <= 360, 'tab fits in 360px'); }
 assert.ok(await panel.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no horizontal scroll');
 assert.match(await nav('Review').innerText(), /5/, 'Review shows how many items wait');
@@ -98,6 +98,7 @@ const inbox = await panel.locator('main').innerText();
 const fieldValues = await panel.locator('main textarea, main input').evaluateAll((els) => els.map((e) => e.value));
 for (const t of ['u/amy', 'u/bob', 'comment draft', 'warm comment', 'Post title']) assert.ok(inbox.includes(t) || fieldValues.includes(t), 'Waiting inbox shows ' + t);
 assert.ok(!inbox.includes('u/cat'), 'sent leads are not in Waiting');
+
 await shots('review');
 await panel.locator('.seg.filter').getByRole('button', { name: /^DMs/ }).click();
 await panel.getByRole('link', { name: 'u/cat' }).waitFor(); // DMs filter shows every lead, sent ones included
@@ -219,6 +220,25 @@ await tabCmd({ cmd: 'hud', text: '' });
 await rp.keyboard.press('Escape'); await rp.waitForTimeout(300);
 assert.equal(await sw.evaluate(() => globalThis.__stops), 1, 'Esc does nothing when the agent is not running');
 lap('HUD: Esc stops while it is shown, ignored otherwise');
+
+// ---- Scout tab: shows the problem map, switches problems on/off, counts ready people, packs them, imports a pack
+await full({
+  problemMap: { icp: 'freelancers paid in dollars', reasoning: 'they cannot cash out', builtAt: 1, excludes: ['vendors'],
+    problems: [{ id: 'p1', statement: 'dollar payouts fail to local banks', who: 'freelancers', severity: 5, theirWords: ['payout failed to my bank'], situations: ['got a mercor offer'], names: [], subs: ['Nigeria'], enabled: true }] },
+  'lead:sc1': { ...lead('sc1', 'draft', 88, 1), source: 'scout', message: 'hey, saw your post about the payout', grade: 'good', signal: 'stated' },
+});
+await open();
+await nav('Scout').click();
+await panel.getByText('dollar payouts fail to local banks').waitFor();
+assert.ok(await panel.getByText('1 people ready').isVisible() || /1\s*people ready/.test(await panel.locator('main').innerText()), 'Scout counts the ready person');
+await panel.getByRole('checkbox', { name: /Search for: dollar payouts/ }).uncheck();
+assert.equal((await get('problemMap')).problems[0].enabled, false, 'switching a problem off is saved');
+assert.ok(await panel.getByRole('button', { name: /Find people/ }).isEnabled(), 'Find people is available once the problems are thought through');
+const pack = JSON.stringify({ format: 'pigeon-prospects/1', exportedAt: 1, leads: [{ username: 'imported_one', subreddit: 'Nigeria', postUrl: '/r/Nigeria/comments/x/y/', postTitle: 't', snippet: 's', fit: 80, reason: 'r', status: 'ready', message: 'hey there, saw your post', source: 'scout' }, { username: 'sc1', status: 'queued' }] });
+await panel.locator('input[type=file][accept*="json"]').setInputFiles({ name: 'pack.json', mimeType: 'application/json', buffer: Buffer.from(pack) });
+await panel.getByText(/Imported 1 people, skipped 1/).waitFor();
+assert.equal((await get('lead:imported_one')).status, 'draft', 'an imported message is never pre-approved');
+lap('scout tab: problem map, toggle, ready count, pack import (skips known, never pre-approved)');
 
 await ctx.close();
 console.log('\nPHASE 3 E2E PASSED');

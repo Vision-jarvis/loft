@@ -89,6 +89,7 @@ const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? o
 /** One line next to Start that says what this run will actually send. */
 export function startSummary(mode: RunMode, x: { cap: number; sent: number; ready: number; block: DmBlock | null }): string {
   if (mode === 'find') return 'Will not send anything. New leads go to Review.';
+  if (mode === 'read') return 'Will not send or post anything. Reply drafts and new leads go to Review.';
   if (x.block) return `Will not send any messages: ${x.block.text}.`;
   const n = Math.max(0, Math.min(x.ready, x.cap - x.sent));
   const base = `Will send up to ${plural(n, 'approved message')} today (limit ${x.cap}, ${x.sent} sent).`;
