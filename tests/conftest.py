@@ -19,6 +19,20 @@ PG_BIN = next((Path(p) for p in ("/opt/homebrew/opt/postgresql@17/bin", "/opt/ho
 _n = itertools.count()
 
 
+@pytest.fixture
+def any_site(monkeypatch):
+    """Loft's browser opens Reddit only. A few suites need it to browse a local fixture server or a fake host, so they opt out of the guard here
+    (in the test, never in production code: there is no setting that turns the guard off). tests/test_reddit_only_launch.py proves a real launch enforces it."""
+    monkeypatch.setattr("pigeon.reddit_only.install_guard", lambda context, log=print: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_extension_gate(monkeypatch):
+    """Profiles can't be created before the Pigeon extension is installed. Almost no test is about that, so the gate is off unless a test turns it on."""
+    monkeypatch.setenv("PIGEON_EXTENSION_GATE", "off")
+    monkeypatch.setenv("PIGEON_MAX_LIVE_PROFILES", "50")  # the plan's browser allowance (default 2) isn't what most tests are about
+
+
 def _free_port() -> int:
     s = socket.socket()
     s.bind(("127.0.0.1", 0))

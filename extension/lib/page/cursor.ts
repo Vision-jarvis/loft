@@ -119,6 +119,11 @@ export class GhostCursor {
     this.place();
   }
 
+  /** Take the cursor and HUD off the page. Used when another copy of this script (the Camoufox bridge's) has taken over the page. */
+  unmount() {
+    this.host?.remove();
+  }
+
   private place() {
     this.cur.style.transform = `translate(${this.x}px,${this.y}px)`;
   }

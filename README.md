@@ -263,6 +263,44 @@ Update the vendored script after changing the extension: run `npm run sync:pigeo
 
 Still **not proven**: anything against **real Reddit** (the DM, comment, reply and post selectors are text/aria based and tested only on the mock; `doctor` exists to find out in minutes what differs); the extension's **background page and panel in Firefox** (Playwright can't open `moz-extension://` pages); and **Windows** for the agent parts. The DeepSeek key is stored in plaintext in `~/.pigeon-app/pigeon.json` (mode 0600). Synthetic events are `isTrusted: false`, same as the extension.
 
+### Claude as the supervisor and campaign orchestrator (MCP)
+
+One MCP server, started with `pigeon mcp`. Claude can open Loft's Camoufox profiles, run the agent inside them, read and approve its drafts, and manage a whole campaign across accounts. Everything is Reddit-only: Loft's browser refuses every other site (`pigeon/reddit_only.py`).
+
+```bash
+pip install 'pigeon[mcp]'                      # or: uv sync --extra mcp
+pigeon app --no-window                         # the profile API the orchestrator tools use, on :4410
+claude mcp add pigeon -- pigeon mcp            # add --no-send for a read-and-draft-only Claude
+```
+
+| Tools | |
+|---|---|
+| Start here | `playbooks` (every kind of job, one line each) and `playbook(name)` (the exact tool calls, what to check, when to stop). Also in [docs/PLAYBOOKS.md](docs/PLAYBOOKS.md). |
+| Many profiles | `profiles_start` (several at once, staggered, waits until each answers, warns about shared or missing proxies), `profiles_stop`, `fleet_dispatch` (a different job on each profile in one call), `fleet_wait`. `shared_limits` shows what's left of the team's pool of DMs, comments and posts (one pool for all accounts, enforced by the server; the direct `post_reddit_comment` / `send_reddit_dm` tools claim against it like the agent does). At most `PIGEON_MAX_LIVE_PROFILES` (default 2; set it to the plan's account count) browsers run at once. |
+| Campaign | `fleet` (every running profile: state, DMs vs cap, leads, errors), `review_queue` (draft DMs and pending comments across all of them), `fleet_run` (start a run on several at once) |
+| Profiles | `profiles`, `profile_create`, `profile_start`, `profile_stop`, `extension_status`, `extension_install` |
+| Agent | `agent_status`, `agent_wait`, `agent_setup`, `agent_run`, `agent_stop`, and for anything else `agent_job` (run, setup, discover, scan, replies, doctor, send, post, submit) and `agent_op` (every state operation: settings, product, subreddits, templates, leads, ideas, team memory; `agent_ops` lists them) |
+| Claude writes | `lead_edit` (DM for a queued lead), `opportunity_edit` / `opportunity_add` (comments), `idea_add` (posts), `reply_dm` (answers in a DM), `reply_engagement` (answers, in public and under their comment, someone who replied to our comment or post or mentioned us), `dm_engager` (takes it private: a DM to someone who engaged with us in public; a draft lead you approve and send, so the daily cap applies) |
+| Claude reads | `leads(status='replied')` and `read_conversation`: the **whole** DM conversation, oldest first, who said what (`conversation.pm` from Reddit's message API, `conversation.chat` from the chat page, `conversation.transcript` as plain text). `engagements`: replies to our comments and posts and mentions, each with the post and the exact chain of comments it sits in (`context.chain`, `mine` = ours). `review_queue` lists everyone waiting for an answer. |
+| Finding | Claude finds the people itself (`browse_reddit_feed`, `read_reddit_thread`, the `scan` job, or its own web tools / browser) and queues them with `leads_add` (their own words and why they fit) or `opportunity_add`. Pigeon needs no model key of its own for this. |
+| Review | `leads`, `lead_approve`, `lead_skip`, `opportunities`, `opportunity_skip` |
+| Contact | `send_lead` (approved leads only), `post_comment` (written comments only), `submit_post`, `reply_dm` (people who replied only). All go through the agent. Cold DMs count against the daily cap, active hours and pacing; replies don't use the cold-DM cap but never override a pause. |
+| Read and direct | `browse_reddit_feed`, `read_reddit_thread`, `get_profile_status`, `get_proof_screenshot`, `configure_logging_sop`, and `post_reddit_comment` / `send_reddit_dm` (dry run by default). These open a standalone profile in `reddit_session_data/`. Live sends are held to the **same limits as the agent** (daily DM cap with warm-up ramp, active hours, pacing, pauses, never the same person twice, and a daily comment cap), kept in that folder's `pigeon.json`; a dry run says whether a live send would be held right now. See `docs/MCP_SERVER_PLAN_AND_RESULTS.md`. |
+
+**Who does what:** our side only *finds* (browses Reddit, reads, grades fit, queues leads and threads) and does the clicking and typing. Claude *writes* every DM, comment, post and reply and reads what people write back. Every session driven through the MCP is switched to `writer=claude`, so the agent never writes its own (`lead_write` and `ideas_generate` are refused). Everyone who engages with us, in any form, can be answered: people who replied to our DMs, people who replied to our comments or posts, mentions, and people who wrote to us first. Replies reach only people Reddit's own inbox says engaged with us, so they can't be used to start a cold conversation, and they don't use the cold-DM cap (they never override a pause). Conversation reading depends on Reddit's chat markup, which has only been tested on the mock: `conversation.transcript` is always returned as plain text for that reason.
+
+Guards:
+- `--no-send` removes `send_lead` and `post_comment`, refuses `submit`, limits `agent_run` to `find`, and refuses live `post_reddit_comment` / `send_reddit_dm` (previews still work).
+- The daily cap, comment cap (`comments_per_day`, default 10), active hours, pacing and warm-up can't be changed through `agent_op` unless the server is started with `--allow-governor`.
+- The extension and the agent's injected script no longer double up on a page: when the agent takes a page it marks it (`data-pigeon-bridge`) and the extension's copy removes its cursor and stops answering, so there is one cursor, the agent's.
+- Profiles can't be created until the Pigeon extension is installed (`pigeon extension install`, or the Install button when adding an account). Every profile then loads it.
+- Start pages and scan URLs must be on reddit.com. Sub-resources (captcha, fonts) still load, but "Continue with Google/Apple" can't open: log in with a username and password.
+- `get_proof_screenshot` only reads images inside the profile folder or the working directory.
+- **The proxy stays on the browser.** Claude, the MCP server and the control channel talk directly (even if your shell has `HTTP_PROXY` set, which `httpx` would otherwise follow for loopback too); only the Loft browser and the extension in it use the profile's proxy, set per profile and never taken from the machine (a profile with no proxy has none). The extension's model calls go direct, and in a Loft profile it won't fetch your product website through the account's proxy. `fleet` reports `proxied` per account, and `--require-proxy` refuses jobs on a profile that isn't confirmed to be on one. See [docs/NETWORK.md](docs/NETWORK.md).
+- One job at a time per session: a second one gets "already running" back. `PIGEON_API_BASE` and `PIGEON_API_KEY` override where the app is and its key.
+
+Run `doctor` on a spare account before pointing Claude at real ones: the selectors have only been tested on the mock.
+
 ## Model and limits
 
 - **Roles.** Owners and admins see every profile. Members see only profiles they made or that are shared with them. Only owners and admins can invite, change roles, manage templates and runners, read the audit log, and force-unlock. A team always keeps at least one owner.

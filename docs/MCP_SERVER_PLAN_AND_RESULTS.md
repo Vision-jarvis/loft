@@ -56,7 +56,7 @@ flowchart TD
 ### Transport & Protocol Specifications
 * **Transport**: Standard Input/Output (`stdio`) for local process isolation.
 * **Protocol Version**: `2024-11-05` / MCP Standard 2.x (`mcp.server.mcpserver.MCPServer`).
-* **Packaging**: Standard extra in `pyproject.toml` (`pip install "pigeon[mcp]"`) with direct CLI entrypoint `pigeon-mcp`.
+* **Packaging**: Standard extra in `pyproject.toml` (`pip install "pigeon[mcp]"`) with the CLI entrypoint `pigeon mcp`.
 
 ---
 
@@ -131,9 +131,8 @@ All live actions executed cleanly through the persistent profile (`u/Elegant_Sli
 {
   "mcpServers": {
     "pigeon": {
-      "command": "C:/Users/rrsri/Desktop/PeakAlways/pigeonExt/.venv/Scripts/python.exe",
-      "args": ["-m", "pigeon.mcp_server"],
-      "cwd": "C:/Users/rrsri/Desktop/PeakAlways/pigeonExt"
+      "command": "pigeon",
+      "args": ["mcp"]
     }
   }
 }
@@ -144,9 +143,8 @@ All live actions executed cleanly through the persistent profile (`u/Elegant_Sli
 {
   "mcpServers": {
     "pigeon": {
-      "command": "C:/Users/rrsri/Desktop/PeakAlways/pigeonExt/.venv/Scripts/python.exe",
-      "args": ["-m", "pigeon.mcp_server"],
-      "cwd": "C:/Users/rrsri/Desktop/PeakAlways/pigeonExt"
+      "command": "pigeon",
+      "args": ["mcp"]
     }
   }
 }
@@ -157,9 +155,8 @@ All live actions executed cleanly through the persistent profile (`u/Elegant_Sli
 {
   "mcpServers": {
     "pigeon": {
-      "command": "C:/Users/rrsri/Desktop/PeakAlways/pigeonExt/.venv/Scripts/python.exe",
-      "args": ["-m", "pigeon.mcp_server"],
-      "cwd": "C:/Users/rrsri/Desktop/PeakAlways/pigeonExt"
+      "command": "pigeon",
+      "args": ["mcp"]
     }
   }
 }

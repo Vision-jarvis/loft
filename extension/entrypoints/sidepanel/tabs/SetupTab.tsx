@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { buildProfile, discoverSubreddits, scrapeSite } from '../../../lib/brain';
+import { inLoft, LOFT_SITE_MESSAGE } from '../../../lib/loft';
 import { DEFAULT_SETTINGS } from '../../../lib/storage';
 import { useStore } from '../../../lib/useStore';
 import type { Product, Subreddit } from '../../../lib/types';
@@ -27,6 +28,7 @@ export default function SetupTab() {
     setDone(null);
     // check what we can before the browser's permission prompt, so it never fails after the user said yes
     if (!settings.deepseekKey) return setErr({ at: 'product', text: 'Add your DeepSeek API key first (Settings, the gear icon). Pigeon needs it to read your site.' });
+    if (await inLoft()) return setErr({ at: 'product', text: LOFT_SITE_MESSAGE }); // before the permission prompt, so it never asks for nothing
     let u: string;
     try {
       u = /^https?:\/\//.test(url) ? url : `https://${url}`;

@@ -1,5 +1,6 @@
 // The "brain": product profile -> subreddit discovery -> lead scoring -> message writing.
 import { chatJson } from './llm';
+import { inLoft, LOFT_SITE_MESSAGE } from './loft';
 import type { Lead, PostIdea, Product, RulesRisk, Settings, Subreddit } from './types';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -8,6 +9,7 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + '…' : s
 // ---------------------------------------------------------------- product profile
 /** Runs in an extension page (needs DOMParser). Requires host permission for the site. */
 export async function scrapeSite(url: string): Promise<string> {
+  if (await inLoft()) throw new Error(LOFT_SITE_MESSAGE); // would leave through the account's proxy
   const res = await fetch(url, { redirect: 'follow' });
   if (!res.ok) throw new Error(`Could not fetch ${url} (${res.status})`);
   const doc = new DOMParser().parseFromString(await res.text(), 'text/html');

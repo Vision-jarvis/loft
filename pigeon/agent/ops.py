@@ -75,6 +75,8 @@ def write_message(c: Ctx, l: dict) -> str:
 # ---------------------------------------------------------------- settings, product, subreddits, templates
 def settings_set(c: Ctx, a: dict) -> dict:
     for k, v in (a.get("pairs") or {}).items():
+        if k == "writer" and str(v) not in ("ai", "claude"):
+            raise RuntimeError("writer must be 'ai' (the agent writes) or 'claude' (Claude writes; the agent only finds)")
         if k not in DEFAULT_SETTINGS or k == "warmup_start":
             raise RuntimeError(f"unknown setting {k!r}; choices: {', '.join(x for x in DEFAULT_SETTINGS if x != 'warmup_start')}")
         cur = DEFAULT_SETTINGS[k]
@@ -89,8 +91,10 @@ def settings_set(c: Ctx, a: dict) -> dict:
 
 
 def product_set(c: Ctx, a: dict) -> dict:
-    if not c.st.product:
-        raise RuntimeError("No product yet: run `pigeon agent setup ID URL` first.")
+    if not c.st.product:  # Claude can write the product itself: no site reader or model key needed
+        c.st.product = {**{k: "" for k in PRODUCT_TEXT}, **{k: [] for k in PRODUCT_LISTS}}
+        if not (a.get("fields") or {}).get("name"):
+            raise RuntimeError("No product yet: give at least fields={'name': ..., 'summary': ..., 'icp': ...}.")
     for k, v in (a.get("fields") or {}).items():
         if k in PRODUCT_LISTS:
             c.st.product[k] = [x.strip() for x in (v if isinstance(v, list) else str(v).split("|")) if x.strip()]
@@ -104,7 +108,7 @@ def product_set(c: Ctx, a: dict) -> dict:
 def product_show(c: Ctx, _a: dict) -> dict:
     p = c.st.product
     if not p:
-        return {"product": None, "out": "no product yet: run `pigeon agent setup ID URL`"}
+        return {"product": None, "out": "no product yet: product_set with fields name, summary, offer, icp (or `pigeon agent setup ID URL`)"}
     lines = [f"{k:15} {p[k]}" for k in PRODUCT_TEXT] + [f"{k:15} {' | '.join(p[k])}" for k in PRODUCT_LISTS]
     return {"product": p, "out": "\n".join(lines)}
 
@@ -179,7 +183,13 @@ def leads_list(c: Ctx, a: dict) -> dict:
     return {"leads": rows, "out": "\n".join(out) if rows else "no leads"}
 
 
+def _claude_writes(c: Ctx, what: str) -> None:
+    if c.st.settings.get("writer") == "claude":
+        raise RuntimeError(f"Claude writes the {what} on this account (writer=claude); the agent only finds. Write it yourself.")
+
+
 def lead_write(c: Ctx, a: dict) -> dict:
+    _claude_writes(c, "DMs: use lead_edit")
     todo = ([l for l in c.st.list_leads() if l["status"] in ("queued", "failed")] if a.get("all")
             else [_lead(c, a["username"])])
     done, errs = 0, []
@@ -303,6 +313,82 @@ def opp_skip(c: Ctx, a: dict) -> dict:
     return {"out": "skipped"}
 
 
+def engagements_list(c: Ctx, a: dict) -> dict:
+    rows = [e for e in c.st.engagements if not a.get("status") or e["status"] == a["status"]]
+    out = "\n".join(f"[{e['status']}] u/{e['author']} ({e['kind']}) in r/{e['subreddit']}: {e['text'][:90]}\n   id: {e['id']}" for e in rows)
+    return {"engagements": rows, "out": out or "nothing yet: run the replies job"}
+
+
+def engagement_skip(c: Ctx, a: dict) -> dict:
+    e = next((x for x in c.st.engagements if x["id"] == a["id"]), None)
+    if not e:
+        raise RuntimeError("no such engagement")
+    if e["status"] == "answered":
+        raise RuntimeError("already answered")
+    e["status"] = "skipped"
+    return {"out": f"skipped u/{e['author']}"}
+
+
+def engagement_to_lead(c: Ctx, a: dict) -> dict:
+    """Take it private: a DM, written by you, to someone who engaged with us in public (replied to our comment or post, or mentioned us).
+    It becomes a normal lead in 'draft', so it still has to be approved and sent, and it counts against the daily DM cap like any DM."""
+    e = next((x for x in c.st.engagements if x["id"] == a["id"]), None)
+    if not e:
+        raise RuntimeError("no such engagement")
+    msg = (a.get("message") or "").strip()
+    if not msg:
+        raise RuntimeError("the message is empty")
+    u = e["author"]
+    if c.st.get_lead(u):
+        raise RuntimeError(f"u/{u} is already a lead ({c.st.get_lead(u)['status']}): use lead_edit on them")
+    if c.st.was_contacted(u):
+        raise RuntimeError(f"u/{u} was already messaged from this account")
+    c.st.put_lead(dict(username=u, subreddit=e.get("subreddit") or "", post_url=e.get("context_url") or "", post_title=e.get("title") or "",
+                       snippet=(e.get("text") or "")[:600], fit=80, intent="engaged", status="draft", message=msg, source="engaged",
+                       reason=f"{(e.get('kind') or 'engaged').replace('_', ' ')} to us in r/{e.get('subreddit') or '?'}", created_at=time.time(),
+                       from_engagement=e["id"]))
+    c.st.bump("leads")
+    return {"out": f"DM to u/{u} saved as a draft: approve it, then send it"}
+
+
+def leads_add(c: Ctx, a: dict) -> dict:
+    """Queue leads found elsewhere (by Claude, in its own browsing): each {username, subreddit, post_url, post_title, snippet, fit, reason}.
+    Skips anyone already a lead, already contacted, or us. They arrive 'queued', with no message: whoever writes DMs writes theirs."""
+    mine = (c.st.settings.get("my_username") or "").lower()
+    added = skipped = 0
+    for l in a.get("leads") or []:
+        u = (l.get("username") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{3,20}", u) or u.lower() == mine or c.st.get_lead(u) or c.st.was_contacted(u):
+            skipped += 1
+            continue
+        c.st.put_lead(dict(username=u, subreddit=(l.get("subreddit") or "")[:40], post_url=l.get("post_url") or "", post_title=l.get("post_title") or "",
+                           snippet=(l.get("snippet") or "")[:600], fit=int(l.get("fit") or 0), intent=l.get("intent") or "", reason=l.get("reason") or "",
+                           status="queued", source=l.get("source") or "claude", created_at=time.time(),
+                           problem=l.get("problem") or "", specifics=list(l.get("specifics") or [])[:8]))  # what they wrote: what makes a message human
+        c.st.bump("leads")
+        added += 1
+    return {"added": added, "skipped": skipped, "out": f"queued {added} lead(s), skipped {skipped}"}
+
+
+def opp_add(c: Ctx, a: dict) -> dict:
+    """A comment you wrote for a thread you picked: url (a reddit.com thread), draft, and optionally title/subreddit/why."""
+    from ..reddit_only import is_reddit_url
+    url, draft = (a.get("url") or "").strip(), (a.get("draft") or "").strip()
+    if not is_reddit_url(url) or "/comments/" not in url:
+        raise RuntimeError("url must be a reddit.com thread (…/comments/…)")
+    if not draft:
+        raise RuntimeError("the comment is empty")
+    m = re.search(r"/r/([^/]+)/comments/([^/]+)", url)
+    oid = a.get("id") or (m.group(2) if m else re.sub(r"\W+", "", url)[-12:])
+    if any(o["id"] == oid for o in c.st.opportunities):
+        raise RuntimeError("that thread already has a comment opportunity: change it with opp_edit")
+    c.st.opportunities.insert(0, dict(id=oid, post_url=url, title=a.get("title") or "", subreddit=a.get("subreddit") or (m.group(1) if m else ""),
+                                      author=a.get("author") or "", draft=draft, why=a.get("why") or "added by Claude", status="pending",
+                                      created_at=time.time(), snippet=""))
+    del c.st.opportunities[100:]
+    return {"id": oid, "out": f"comment queued for {url}"}
+
+
 def opp_edit(c: Ctx, a: dict) -> dict:
     """Change a comment draft before it is posted."""
     o = next((x for x in c.st.opportunities if x["id"] == a["id"]), None)
@@ -318,6 +404,7 @@ def opp_edit(c: Ctx, a: dict) -> dict:
 
 
 def ideas_generate(c: Ctx, _a: dict) -> dict:
+    _claude_writes(c, "posts: use idea_add")
     if not c.st.product:
         raise RuntimeError("No product yet: run `pigeon agent setup ID URL` first.")
     subs = [s for s in c.st.subreddits if s["enabled"]][:8]
@@ -335,6 +422,17 @@ def posts_list(c: Ctx, _a: dict) -> dict:
     rows = c.st.posted
     out = "\n".join(f"{time.strftime('%m-%d %H:%M', time.localtime(p['at']))}  r/{p['subreddit']}  {p['title'][:60]}\n   {p['url']}" for p in rows)
     return {"posted": rows, "out": out or "the agent hasn't submitted any posts yet"}
+
+
+def idea_add(c: Ctx, a: dict) -> dict:
+    """A post you wrote: subreddit, title, body (and an optional angle). Then publish it with the `submit` job."""
+    sub = re.sub(r"^/?r/", "", (a.get("subreddit") or "").strip(), flags=re.I)
+    title, body = (a.get("title") or "").strip(), (a.get("body") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_]{2,21}", sub) or not title:
+        raise RuntimeError("an idea needs a subreddit name and a title")
+    iid = a.get("id") or f"c{int(time.time())}{len(c.st.post_ideas)}"
+    c.st.post_ideas.insert(0, dict(id=iid, subreddit=sub, title=title, body=body, angle=a.get("angle") or "written by Claude"))
+    return {"id": iid, "out": f"post idea {iid} saved for r/{sub}"}
 
 
 def idea_posted(c: Ctx, a: dict) -> dict:
@@ -460,12 +558,12 @@ STATE_OPS: dict[str, Callable[[Ctx, dict], dict]] = {
     "template_undo": template_undo, "template_preview": template_preview, "leads_list": leads_list, "lead_write": lead_write,
     "lead_edit": lead_edit, "lead_approve": lead_approve, "lead_skip": lead_set_status("skipped"),
     "lead_replied": lead_set_status("replied"), "leads_import": leads_import, "leads_clear": leads_clear,
-    "leads_export": leads_export, "opps_list": opps_list, "opp_skip": opp_skip, "opp_edit": opp_edit, "ideas_generate": ideas_generate,
+    "leads_export": leads_export, "opps_list": opps_list, "opp_skip": opp_skip, "opp_edit": opp_edit, "opp_add": opp_add, "idea_add": idea_add, "engagements_list": engagements_list, "engagement_skip": engagement_skip, "engagement_to_lead": engagement_to_lead, "leads_add": leads_add, "ideas_generate": ideas_generate,
     "ideas_list": ideas_list, "idea_posted": idea_posted, "posts_list": posts_list, "brain_backfill": brain_backfill,
     "team_show": team_show, "team_pull": team_pull, "team_publish": team_publish,
 }
 # jobs that need a browser page; the Agent runs them
-BROWSER_OPS = ("run", "setup", "discover", "send", "post", "replies", "scan", "submit", "doctor")
+BROWSER_OPS = ("run", "setup", "discover", "send", "post", "replies", "reply", "reply_comment", "read_chat", "scan", "submit", "doctor")
 
 
 def run_state_op(c: Ctx, name: str, args: dict | None = None) -> dict:
@@ -497,8 +595,17 @@ def run_browser_op(agent, name: str, args: dict | None = None) -> dict:
     if name == "replies":
         n = agent.check_replies()
         return {"out": f"{n} new repl{'y' if n == 1 else 'ies'}"}
+    if name == "reply_comment":
+        agent.reply_comment(a["id"], a["text"])
+        return {"out": "replied"}
+    if name == "read_chat":
+        conv = agent.read_conversation(a["username"])
+        return {"out": f"read {len(conv['pm'])} private message(s) and {len(conv['chat'])} chat message(s)"}
+    if name == "reply":
+        agent.reply_dm(a["username"], a["text"])
+        return {"out": f"replied to u/{a['username']}"}
     if name == "scan":
-        added = agent.scan_page(bool(a.get("no_score")), a.get("url"))
+        added = agent.scan_page(bool(a.get("no_score")) or c.st.settings.get("writer") == "claude", a.get("url"))
         return {"added": added, "out": f"{added} added to the queue"}
     if name == "doctor":
         r = agent.doctor()

@@ -62,3 +62,20 @@ def record_dm(st: State) -> None:
 def pause_for(st: State, seconds: float) -> None:
     st.get_daily()["paused_until"] = time.time() + seconds
     st.save()
+
+
+def check_comment(st: State, now: float | None = None) -> dict:
+    """{'ok': True} or {'ok': False, 'reason'}: the same pause, and a per-day cap, for public comments."""
+    d, s = st.get_daily(), st.settings
+    now = now or time.time()
+    if d["paused_until"] > now:
+        return {"ok": False, "reason": "commenting is paused on this account (rate limit or captcha)"}
+    if d.get("comments", 0) >= s.get("comments_per_day", 10):
+        return {"ok": False, "reason": f"daily comment cap reached ({d.get('comments', 0)}/{s.get('comments_per_day', 10)})"}
+    return {"ok": True}
+
+
+def record_comment(st: State) -> None:
+    d = st.get_daily()
+    d["comments"] = d.get("comments", 0) + 1
+    st.save()

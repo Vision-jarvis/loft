@@ -47,7 +47,8 @@ def test_proxy_has_a_name_and_editing_the_name_keeps_the_address(app):
 def test_the_proxy_name_never_reaches_the_browser():
     opts = le.camoufox_options({"fingerprint": dict(FP), "proxy": {"server": "http://1.2.3.4:80", "username": "u", "password": "p", "name": "US home"},
                                 "canvas": "noise", "os": "windows"}, le.PROFILES / "x")
-    assert opts["proxy"] == {"server": "http://1.2.3.4:80", "username": "u", "password": "p"}
+    assert opts["proxy"] == {"server": "http://1.2.3.4:80", "username": "u", "password": "p", "bypass": ".deepseek.com"}  # model host goes direct
+    assert "US home" not in str(opts)
 
 
 def test_starter_account_has_no_extra_note(app):
@@ -109,7 +110,10 @@ def test_reddit_status_is_a_tick_or_a_cross(browser):
     page = open_ui(browser, FakeApi(state(profiles=ps)))
     page.wait_for_selector("[data-account='Beta'] [data-reddit]")  # rows render after the first state load
     assert page.locator("[data-account='Alpha'] [data-reddit='connected'] [data-icon='tick']").count() == 1
-    assert page.locator("[data-account='Beta'] [data-reddit='disconnected'] [data-icon='cross']").count() == 1
+    btn = page.locator("[data-account='Beta'] button[data-reddit='disconnected']")
+    assert btn.count() == 1 and page.locator("[data-account='Beta'] [data-icon='cross']").count() == 0, "not connected is a button to connect, not a red tag with an X"
+    cls = btn.get_attribute("class") or ""
+    assert "rounded-full" not in cls and "h-" in cls, "styled like our other buttons"
     assert page.inner_text("[data-account='Alpha'] [data-reddit]").strip() == "u/alice"
     assert page.inner_text("[data-account='Beta'] [data-reddit]").strip() == "Connect Reddit"  # the column header says Reddit
 

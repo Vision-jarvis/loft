@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -16,7 +17,11 @@ from typing import Any, Optional
 from mcp.server.mcpserver import MCPServer
 
 from pigeon.engine import prepare_launch, check_proxy
+from pigeon.agent import governor
+from pigeon import shared
 from pigeon.agent.bridge import Bridge
+from pigeon.mcp import INSTRUCTIONS
+from pigeon.reddit_only import install_guard, is_reddit_url
 from pigeon.logging_sop import (
     DEFAULT_LOGGING_CONFIG,
     LOGGING_PRESETS,
@@ -26,8 +31,49 @@ from pigeon.logging_sop import (
 
 server = MCPServer(
     name="Pigeon Anti-Detect Reddit Automation",
-    description="High-stealth Reddit automation with residential proxies and anti-detect browser profiles."
+    description="High-stealth Reddit automation with residential proxies and anti-detect browser profiles.",
+    instructions=INSTRUCTIONS,
 )
+
+SEND_ENABLED = True  # `pigeon mcp --no-send` turns it off: live comments and DMs from the direct tools below are then refused
+SUB_RE = re.compile(r"^[A-Za-z0-9_]{2,21}$")
+USER_RE = re.compile(r"^[A-Za-z0-9_-]{3,20}$")
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+
+
+def _reddit_or_error(url: str) -> Optional[dict]:
+    """Loft only opens Reddit. Returns an error result for anything else, else None."""
+    if not is_reddit_url(url):
+        return {"ok": False, "error": f"Loft only opens Reddit; {url[:80]!r} isn't a reddit.com URL."}
+    return None
+
+
+def _limits_state(root: Path):
+    """The agent's own limits (daily cap with warm-up ramp, active hours, pacing, pauses, who was already contacted), kept in this
+    standalone profile's folder, so a live send here is held to exactly what the agent would hold it to."""
+    from pigeon.agent.state import State
+    return State(root / "pigeon.json")
+
+
+def _preview_limits(profile_dir: Optional[str], what: str, user: str = "") -> dict:
+    """Would a live send be allowed right now? Read-only: nothing is created if the profile folder doesn't exist."""
+    root, _, _ = _resolve_paths(profile_dir)
+    if not root.exists():
+        return {"ok": True, "note": "no limits recorded yet for this profile"}
+    st = _limits_state(root)
+    if what == "dm" and st.was_contacted(user):
+        return {"ok": False, "reason": f"u/{user} was already messaged from this account"}
+    g = governor.check_dm(st) if what == "dm" else governor.check_comment(st)
+    out = {"ok": g["ok"], "reason": g.get("reason", "")}
+    try:
+        out["shared"] = shared.usage(shared.brain(_get_profile_info(profile_dir)))  # the pool all accounts draw from
+    except Exception as e:
+        out["shared"] = {"shared": False, "note": f"not checked: {e}"}
+    return out
+
+
+def _no_send() -> dict:
+    return {"ok": False, "error": "This server was started with --no-send, so live comments and DMs are refused (dry_run=True still works)."}
 
 DEFAULT_PROFILE_DIR = Path("reddit_session_data").resolve()
 
@@ -106,12 +152,15 @@ def browse_reddit_feed(subreddit: str = "webdev", sort: str = "hot", max_posts: 
     """
     from camoufox.sync_api import Camoufox
 
+    if not SUB_RE.match(subreddit or "") or sort not in ("hot", "new", "top", "rising"):
+        return {"ok": False, "error": "subreddit must be a bare subreddit name (letters, digits, _) and sort one of hot/new/top/rising."}
     root, _, user_data = _resolve_paths(profile_dir)
     info = _get_profile_info(profile_dir)
     opts = prepare_launch(info, user_data, headless=True)
     target_url = f"https://www.reddit.com/r/{subreddit}/{sort}/"
 
     with Camoufox(**opts) as context:
+        install_guard(context, lambda m: None)  # Reddit only, like every Loft browser
         page = context.pages[0] if context.pages else context.new_page()
         page.set_default_timeout(35000)
         page.goto(target_url, wait_until="domcontentloaded")
@@ -148,11 +197,14 @@ def read_reddit_thread(url: str, dwell_seconds: int = 12, profile_dir: Optional[
     """
     from camoufox.sync_api import Camoufox
 
+    if (bad := _reddit_or_error(url)):
+        return bad
     root, _, user_data = _resolve_paths(profile_dir)
     info = _get_profile_info(profile_dir)
     opts = prepare_launch(info, user_data, headless=True)
 
     with Camoufox(**opts) as context:
+        install_guard(context, lambda m: None)  # Reddit only, like every Loft browser
         page = context.pages[0] if context.pages else context.new_page()
         page.set_default_timeout(35000)
         page.goto(url, wait_until="domcontentloaded")
@@ -185,6 +237,10 @@ def post_reddit_comment(thread_url: str, comment_text: str, dry_run: bool = True
                  Set to False to execute the real live comment.
         profile_dir: Optional custom profile directory.
     """
+    if (bad := _reddit_or_error(thread_url)):
+        return bad
+    if not dry_run and not SEND_ENABLED:
+        return _no_send()
     if dry_run:
         return {
             "ok": True,
@@ -195,16 +251,39 @@ def post_reddit_comment(thread_url: str, comment_text: str, dry_run: bool = True
                 "paragraphs": len(comment_text.split("\n\n")),
                 "comment_text": comment_text,
             },
+            "limits": _preview_limits(profile_dir, "comment"),
             "notice": "Call with dry_run=False to execute live comment on Reddit."
         }
 
+    root, _, _ = _resolve_paths(profile_dir)
+    held = governor.check_comment(_limits_state(root))
+    if not held["ok"]:
+        return {"ok": False, "error": f"Held by the account's limits: {held['reason']}."}
+    info = _get_profile_info(profile_dir)
+    # the team's shared pool (all accounts) and one-comment-per-thread, exactly as the agent is held to it
+    team = shared.brain(info)
+    claim, why = shared.claim(team, "comment", thread_url, subreddit=shared.subreddit_of(thread_url), title="", body=comment_text, url=thread_url)
+    if why:
+        return {"ok": False, "error": why}
+    try:
+        res = _live_comment(thread_url, comment_text, profile_dir)
+    except BaseException as e:
+        shared.finish(team, claim, False, str(e))
+        raise
+    shared.finish(team, claim, bool(res.get("ok")), str(res.get("error", "")))
+    return res
+
+
+def _live_comment(thread_url: str, comment_text: str, profile_dir: Optional[str]) -> dict:
     from camoufox.sync_api import Camoufox
 
     root, _, user_data = _resolve_paths(profile_dir)
+    limits = _limits_state(root)
     info = _get_profile_info(profile_dir)
     opts = prepare_launch(info, user_data, headless=True)
 
     with Camoufox(**opts) as context:
+        install_guard(context, lambda m: None)  # Reddit only, like every Loft browser
         page = context.pages[0] if context.pages else context.new_page()
         page.set_viewport_size({"width": 1400, "height": 950})
         page.set_default_timeout(35000)
@@ -269,6 +348,7 @@ def post_reddit_comment(thread_url: str, comment_text: str, dry_run: bool = True
             };
         }""", comment_text[:50])
 
+        governor.record_comment(limits)
         sop_cfg = info.get("logging_config") or DEFAULT_LOGGING_CONFIG
         should_log_action(sop_cfg, "comment")
 
@@ -295,6 +375,10 @@ def send_reddit_dm(recipient: str, message: str, dry_run: bool = True, profile_d
         profile_dir: Optional custom profile directory.
     """
     clean_user = recipient.replace("u/", "").strip()
+    if not USER_RE.match(clean_user):
+        return {"ok": False, "error": f"{recipient!r} isn't a Reddit username."}
+    if not dry_run and not SEND_ENABLED:
+        return _no_send()
     if dry_run:
         return {
             "ok": True,
@@ -304,16 +388,42 @@ def send_reddit_dm(recipient: str, message: str, dry_run: bool = True, profile_d
                 "message": message,
                 "char_count": len(message)
             },
+            "limits": _preview_limits(profile_dir, "dm", clean_user),
             "notice": "Call with dry_run=False to dispatch live message on Reddit."
         }
 
+    root, _, _ = _resolve_paths(profile_dir)
+    limits = _limits_state(root)
+    if limits.was_contacted(clean_user):
+        return {"ok": False, "error": f"u/{clean_user} was already messaged from this account. Not messaging them twice."}
+    held = governor.check_dm(limits)
+    if not held["ok"]:
+        return {"ok": False, "error": f"Held by the account's limits: {held['reason']}.", "wait_seconds": held.get("wait")}
+    info = _get_profile_info(profile_dir)
+    # the team's shared pool (all accounts) and "nobody on the team messaged them already", exactly as the agent is held to it
+    team = shared.brain(info)
+    claim, why = shared.claim(team, "dm", clean_user, subreddit="", title="", body=message)
+    if why:
+        return {"ok": False, "error": why}
+    try:
+        res = _live_dm(clean_user, message, profile_dir)
+    except BaseException as e:
+        shared.finish(team, claim, False, str(e))
+        raise
+    shared.finish(team, claim, bool(res.get("ok")), str(res.get("error", "")))
+    return res
+
+
+def _live_dm(clean_user: str, message: str, profile_dir: Optional[str]) -> dict:
     from camoufox.sync_api import Camoufox
 
     root, _, user_data = _resolve_paths(profile_dir)
+    limits = _limits_state(root)
     info = _get_profile_info(profile_dir)
     opts = prepare_launch(info, user_data, headless=True)
 
     with Camoufox(**opts) as context:
+        install_guard(context, lambda m: None)  # Reddit only, like every Loft browser
         page = context.pages[0] if context.pages else context.new_page()
         page.set_viewport_size({"width": 1400, "height": 950})
         page.set_default_timeout(35000)
@@ -394,6 +504,9 @@ def send_reddit_dm(recipient: str, message: str, dry_run: bool = True, profile_d
             return deepQueryAll('*').some(el => (el.innerText || '').includes(snippet));
         }""", message)
 
+        governor.record_dm(limits)  # typed and sent: it counts against the cap whether or not delivery could be verified
+        limits.contacted[clean_user.lower()] = time.time()
+        limits.save()
         sop_cfg = info.get("logging_config") or DEFAULT_LOGGING_CONFIG
         should_log_action(sop_cfg, "dm")
 
@@ -446,6 +559,9 @@ def get_proof_screenshot(image_path: str) -> dict:
         image_path: Absolute or relative path to the image.
     """
     p = Path(image_path).resolve()
+    inside = any(p.is_relative_to(r) for r in (DEFAULT_PROFILE_DIR, Path.cwd().resolve()))
+    if p.suffix.lower() not in IMAGE_SUFFIXES or not inside:
+        return {"ok": False, "error": "Only image files (png/jpg/webp/gif) inside the profile folder or the working directory can be read."}
     if not p.exists() or not p.is_file():
         return {"ok": False, "error": f"Screenshot file not found at {p}"}
 
@@ -460,10 +576,10 @@ def get_proof_screenshot(image_path: str) -> dict:
     }
 
 
-def main():
-    """Run Pigeon MCP server over stdio for local coding agents."""
+def run(send: bool = True, allow_governor: bool = False, require_proxy: bool = False) -> None:
+    """Mount the orchestrator tools (profiles, fleet, review queue, any op/job) on this server and serve over stdio."""
+    global SEND_ENABLED
+    from pigeon.mcp import Backend, register
+    SEND_ENABLED = send
+    register(server, Backend(send=send, allow_governor=allow_governor, require_proxy=require_proxy))
     server.run(transport="stdio")
-
-
-if __name__ == "__main__":
-    main()

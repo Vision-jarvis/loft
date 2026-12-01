@@ -181,7 +181,13 @@ async function dm(text: string): Promise<DmResult> {
     return /message (has been )?(sent|delivered)|your message/i.test(pageText()) ? { ok: true } : { ok: false, code: 'send-failed', error: 'No delivery confirmation' };
   }
 
-  // Profile page -> Chat button
+  const opened = await openChatFromProfile();
+  if (!opened.ok) return opened;
+  return sendViaComposer(text, before);
+}
+
+/** On someone's profile page: look around like a person, then press Chat. Shared by sending a DM and by reading a conversation. */
+async function openChatFromProfile(): Promise<DmResult> {
   if (/page not found|this account has been suspended|nobody on reddit goes by that name/i.test(pageText())) {
     return { ok: false, code: 'blocked', error: 'Profile unavailable' };
   }
@@ -196,7 +202,56 @@ async function dm(text: string): Promise<DmResult> {
   if (!btn) return { ok: false, code: 'no-chat-button', error: 'No chat/message button on profile' };
   await cursor.click(btn);
   await sleep(t(1300, 0.45));
-  return sendViaComposer(text, before);
+  return { ok: true };
+}
+
+// ------------------------------------------------------------------ read a whole conversation
+type ChatMessage = { who: 'us' | 'them'; text: string; time?: string };
+
+/** The scrollable message list of an open chat: the biggest visible scroller that doesn't contain the composer. */
+function messagePane(composer: HTMLElement): HTMLElement {
+  const scrollers = (deepQueryAll('*') as HTMLElement[]).filter((el) => {
+    if (el.contains(composer) || !isVisible(el) || el.clientHeight < 120) return false;
+    return /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 20;
+  });
+  scrollers.sort((a, b) => b.clientHeight * b.clientWidth - a.clientHeight * a.clientWidth);
+  return scrollers[0] ?? document.body;
+}
+
+/** Read everything said in the open chat, oldest first: scroll to the top so older history loads, then read. `transcript` is the
+ *  pane's plain text, always returned, so the reader can follow the conversation even if the markup defeats the per-message parse. */
+async function readChat(maxScrolls = 14): Promise<{ ok: boolean; code?: string; error?: string; messages?: ChatMessage[]; transcript?: string }> {
+  const composer = await waitFor(findComposer, 12000, 400);
+  if (!composer) return { ok: false, code: 'no-composer', error: 'The chat did not open' };
+  const pane = messagePane(composer);
+  for (let i = 0; i < maxScrolls; i++) { // older messages load as you reach the top
+    const h = pane.scrollHeight;
+    pane.scrollTop = 0;
+    await sleep(t(900, 0.3));
+    if (pane.scrollHeight === h) break;
+  }
+  const norm = (s: string) => s.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  let all = (deepQueryAll('[data-testid*="message" i], [class*="message" i], [role="article"], [role="listitem"], li', pane) as HTMLElement[])
+    .filter((el) => norm(el.innerText || '').length > 0);
+  if (!all.length) { // markup we don't recognise: take the list's own children (one level down if it is wrapped) as the messages
+    let list: HTMLElement = pane;
+    while (list.children.length === 1 && list.firstElementChild instanceof HTMLElement) list = list.firstElementChild;
+    all = (Array.from(list.children) as HTMLElement[]).filter((el) => norm(el.innerText || '').length > 0);
+  }
+  const leaves = all.filter((el) => !all.some((o) => o !== el && el.contains(o))); // innermost only, so a message isn't read twice
+  const mid = pane.getBoundingClientRect().left + pane.clientWidth / 2;
+  const mine = (el: HTMLElement) => {
+    const hint = `${el.className} ${el.getAttribute('aria-label') ?? ''} ${el.closest('[class*="own" i], [class*="self" i], [class*="mine" i], [class*="outgoing" i]')?.className ?? ''}`;
+    if (/\b(own|self|mine|outgoing|sent-by-me)\b/i.test(hint) || /^you\s*[:·]/i.test(norm(el.innerText))) return true;
+    const r = el.getBoundingClientRect();
+    return r.left + r.width / 2 > mid + pane.clientWidth * 0.12; // our bubbles sit on the right
+  };
+  const messages: ChatMessage[] = leaves.map((el): ChatMessage => ({
+    who: mine(el) ? 'us' : 'them',
+    text: norm((el.innerText || '').replace(/^you\s*[:·]\s*/i, '')).slice(0, 3000),
+    time: el.querySelector('time')?.getAttribute('datetime') ?? el.getAttribute('title') ?? undefined,
+  })).filter((m) => m.text);
+  return { ok: true, messages, transcript: norm(pane.innerText || '').slice(0, 20000) };
 }
 
 // ------------------------------------------------------------------ comment
@@ -225,6 +280,46 @@ async function postComment(text: string): Promise<{ ok: boolean; error?: string 
   const bad = classifyPage(before);
   if (bad) return { ok: false, error: bad.error };
   return cleared ? { ok: true } : { ok: false, error: 'Comment did not post' };
+}
+
+// ------------------------------------------------------------------ reply to one specific comment
+/** Answer a single comment (one that replied to us, or mentioned us): find it by its id, press ITS Reply button, type, send. */
+async function replyToComment(commentId: string, text: string): Promise<{ ok: boolean; code?: string; error?: string }> {
+  const before = pageText();
+  const captcha = classifyPage(before);
+  if (captcha) return { ok: false, code: captcha.code, error: captcha.error };
+  const id = (commentId || '').replace(/^t1_/, '');
+  const norm = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
+  const target = await waitFor(
+    () => (deepQueryAll('shreddit-comment') as HTMLElement[]).find((c) =>
+      norm(c.getAttribute('thingid')).replace(/^t1_/, '') === id || (c.getAttribute('permalink') ?? '').split('/').filter(Boolean).includes(id)),
+    10000,
+  );
+  if (!target) return { ok: false, code: 'comment-not-found', error: 'That comment is not on the page (deleted, removed or collapsed)' };
+  target.scrollIntoView({ block: 'center' });
+  await sleep(t(1800, 0.5)); // read the comment before answering it
+  const isReply = (el: HTMLElement) => /^reply$/i.test(norm(el.getAttribute('aria-label'))) || /^reply$/i.test(norm(el.innerText));
+  const open = await waitFor(() => (deepQueryAll('button, [role="button"]', target) as HTMLElement[]).filter(isVisible).find(isReply), 6000);
+  if (!open) return { ok: false, code: 'no-reply-button', error: 'No Reply button on that comment (is the thread locked?)' };
+  await cursor.click(open);
+  await sleep(t(900, 0.45));
+  const editor = await waitFor(
+    () => (deepQueryAll('[contenteditable="true"], textarea', target) as HTMLElement[]).filter(isVisible).pop()
+      ?? (deepQueryAll('[contenteditable="true"], textarea') as HTMLElement[]).filter(isVisible).pop(),
+    5000,
+  );
+  if (!editor) return { ok: false, code: 'no-composer', error: 'The reply box did not open' };
+  await typeInto(editor, text, 'comment');
+  await sleep(clamp(t(1500 + text.length * 20, 0.5), 900, 14000)); // proofread
+  const submit = (deepQueryAll('button, [role="button"]', target) as HTMLElement[]).filter(isVisible)
+    .filter((el) => /^(comment|reply)$/i.test(norm(el.getAttribute('aria-label'))) || /^(comment|reply)$/i.test(norm(el.innerText)))
+    .filter((el) => el !== open).pop() ?? findClickables(/^comment$/i, '').pop();
+  if (!submit) return { ok: false, code: 'send-failed', error: 'Reply button to send was not found' };
+  await cursor.click(submit);
+  const cleared = await waitFor(() => !editor.isConnected || editorText(editor).trim() === '', 7000, 300);
+  const bad = classifyPage(before);
+  if (bad) return { ok: false, code: bad.code, error: bad.error };
+  return cleared ? { ok: true } : { ok: false, code: 'send-failed', error: 'Reply did not post' };
 }
 
 // ------------------------------------------------------------------ submit a text post
@@ -383,6 +478,9 @@ async function handle(msg: any): Promise<unknown> {
       case 'join': return join();
       case 'dm': return dm(msg.text);
       case 'postComment': return postComment(msg.text);
+      case 'replyToComment': return replyToComment(msg.commentId, msg.text);
+      case 'openChat': return openChatFromProfile();
+      case 'readChat': return readChat(msg.maxScrolls ?? 14);
       case 'submitPost': return submitPost(msg.title, msg.body ?? '');
       case 'submitErrors': return { ok: true, errors: submitErrors() };
       case 'probe': return probePage(msg.kind);
@@ -396,18 +494,33 @@ async function handle(msg: any): Promise<unknown> {
 }
 
 // ------------------------------------------------------------------ wiring
+/** Loft's browser can run this script twice on one page: as the installed extension, and as the copy its Python bridge injects (which has
+ *  window.__pigeon, from the shim). Two copies would put two cursors on the page, so when the bridge takes a page it marks it, and the
+ *  extension's own copy removes its cursor and stops answering. The bridge's copy is the one that drives. */
+const BRIDGE_MARK = 'data-pigeon-bridge';
+let standDown = false;
+function standDownForBridge() {
+  if (standDown || (window as any).__pigeon) return; // the bridge's own copy never stands down
+  const yieldNow = () => { standDown = true; cursor.unmount(); };
+  if (document.documentElement.hasAttribute(BRIDGE_MARK)) return yieldNow();
+  new MutationObserver((_m, obs) => {
+    if (document.documentElement.hasAttribute(BRIDGE_MARK)) { yieldNow(); obs.disconnect(); }
+  }).observe(document.documentElement, { attributes: true, attributeFilter: [BRIDGE_MARK] });
+}
+
 export default defineContentScript({
   matches: ['*://*.reddit.com/*'],
   runAt: 'document_idle',
   main() {
     cursor.mount(() => chrome.runtime.sendMessage({ type: 'user-stop' }));
+    standDownForBridge();
     const applyPace = (s: { pace?: number } | undefined) => (userPace.v = clamp(s?.pace ?? 1, 0.5, 2));
     chrome.storage.local.get('settings').then((r) => applyPace(r.settings as { pace?: number } | undefined));
     chrome.storage.onChanged.addListener((ch) => ch.settings && applyPace(ch.settings.newValue as { pace?: number } | undefined));
     chrome.runtime.sendMessage({ type: 'content-ready' }).catch(() => {});
 
     chrome.runtime.onMessage.addListener((msg, _sender, send) => {
-      if (msg?.target !== 'page') return;
+      if (standDown || msg?.target !== 'page') return;
       handle(msg).then(send);
       return true;
     });

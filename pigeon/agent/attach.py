@@ -95,7 +95,8 @@ class PigeonHost:
         return dict(state=self.state, job=self.job, mode=self.mode, since=self.since, last=self.last,
                     error=(self.last or {}).get("error"), stats=dict(st.stats), daily=dict(st.get_daily()),
                     product=(st.product or {}).get("name"), leads=leads, central=bool(self.central),
-                    log=[dict(e) for e in st.logs[-8:]], cap=governor.effective_cap(st.settings))
+                    log=[dict(e) for e in st.logs[-8:]], cap=governor.effective_cap(st.settings),
+                    network=dict(getattr(self, "network", None) or {}))
 
     def h_status(self, _b) -> tuple[int, dict]:
         return 200, self.call(self._status, 10)
@@ -121,9 +122,15 @@ class PigeonHost:
         kind, args = body.get("kind", ""), dict(body.get("args") or {})
         if kind not in ops.BROWSER_OPS:
             return 400, {"detail": f"unknown job {kind!r}; choices: {', '.join(ops.BROWSER_OPS)}"}
+        if args.get("url") and kind == "scan":
+            from ..reddit_only import is_reddit_url
+            if not is_reddit_url(args["url"]):
+                return 400, {"detail": "Loft only opens Reddit: scan needs a reddit.com URL."}  # `setup` takes the product's site, which is read over HTTP, not browsed
         if kind == "run" and args.get("mode", "find") not in MODES:
             return 400, {"detail": f"mode must be one of {', '.join(MODES)}"}
-        needs_llm = kind in NEEDS_LLM or (kind == "run" and args.get("mode", "find") != "dm") or (kind == "scan" and not args.get("no_score"))
+        finder_is_claude = self.st.settings.get("writer") == "claude"  # Claude finds and grades: nothing here needs our model
+        needs_llm = kind in NEEDS_LLM or (kind == "run" and args.get("mode", "find") != "dm" and not finder_is_claude) \
+            or (kind == "scan" and not args.get("no_score") and not finder_is_claude)
         with self.lock:
             if self.state != "idle":
                 return 409, {"detail": f"The agent is already {self.state} ({self.job}) in this session"}

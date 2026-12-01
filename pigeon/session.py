@@ -2,6 +2,7 @@
 (Pigeon) attach to the live session."""
 from __future__ import annotations
 
+import hashlib
 import threading
 import time
 from pathlib import Path
@@ -29,6 +30,11 @@ def interactive(context, pid: int, info: dict, *, home: Path, log: Callable[[str
         from .agent.central import CentralBrain
         central = CentralBrain(client, info["team_id"], pid)
     host = host_factory(pid, home, central)
+    px = info.get("proxy") or {}  # whether this browser is on a proxy, and its label: never the address or the credentials
+    # proxy_id says "same proxy as that profile?" without the address or credentials (a hash of server+username: a gateway that hands each
+    # account its own sticky username is different identities on one host)
+    pid_hash = hashlib.sha256(f"{px.get('server', '')}|{px.get('username', '')}".encode()).hexdigest()[:8] if px else ""
+    host.network = {"proxied": bool(px), "proxy_name": px.get("name") or "", "proxy_id": pid_hash}
     host.should_stop = should_stop
     ctl = SessionControl(pid, home)
     host.mount(ctl)

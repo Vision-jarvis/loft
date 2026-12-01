@@ -15,7 +15,7 @@ from pigeon.agent.runner import with_agent
 from tests.conftest import FP
 from tests.test_pigeon import HAVE
 
-pytestmark = pytest.mark.skipif(not HAVE, reason="needs the real Camoufox browser")
+pytestmark = [pytest.mark.skipif(not HAVE, reason="needs the real Camoufox browser"), pytest.mark.usefixtures("any_site")]
 
 
 @pytest.fixture
