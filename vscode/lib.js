@@ -57,4 +57,19 @@ function modeOf(get) {
   return MODES.includes(m) ? m : (get('allowSend') ? 'sends' : 'sends');
 }
 
-module.exports = { MODES, SCOPE_PROMPT, MODE_PROMPT, buildMcpArgs, modeOf };
+// A hosted Pigeon server (pigeon mcp --http): Claude Code connects over HTTPS with the token. Returns {config} or {error} (a sentence for the person).
+// Drafts and Plan send X-Pigeon-No-Send, which the server enforces for this session: a client can only make itself read-only, never the reverse.
+function remoteServer(url, token, mode) {
+  url = String(url || '').trim(); token = String(token || '').trim();
+  let u;
+  try { u = new URL(url); } catch { return { error: 'pigeon.remoteUrl is not a web address. Use something like https://mcp.example.com/mcp' }; }
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) return { error: 'pigeon.remoteUrl must start with https:// (the token would travel in clear text otherwise).' };
+  if (!token) return { error: 'No token for the hosted server yet: run "Pigeon: Set Remote Token" from the command palette.' };
+  if (u.pathname === '/' || u.pathname === '') u.pathname = '/mcp';
+  const headers = { Authorization: `Bearer ${token}` };
+  if (mode !== 'sends') headers['X-Pigeon-No-Send'] = '1';
+  return { config: { type: 'http', url: u.toString(), headers } };
+}
+
+module.exports = { MODES, remoteServer, SCOPE_PROMPT, MODE_PROMPT, buildMcpArgs, modeOf };

@@ -2,7 +2,7 @@
   "name": "pigeon-vscode",
   "displayName": "Pigeon",
   "description": "Claude Code, wired to Pigeon: run Reddit browser profiles and whole outreach campaigns from a chat panel beside Claude Code. Claude finds the people, writes every message, and Pigeon sends within the account and team limits.",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "publisher": "pigeon",
   "license": "UNLICENSED",
   "engines": {
@@ -56,6 +56,10 @@
         "command": "pigeon.stopAgents",
         "title": "Pigeon: Stop All Agents",
         "icon": "$(debug-stop)"
+      },
+      {
+        "command": "pigeon.setRemoteToken",
+        "title": "Pigeon: Set Remote Token"
       }
     ],
     "keybindings": [
@@ -186,6 +190,11 @@
           "default": 0,
           "minimum": 0,
           "description": "How many Loft browsers may run at once (your plan's allowance). 0 = use the app's value (default 2)."
+        },
+        "pigeon.remoteUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Use a Pigeon server hosted elsewhere (pigeon mcp --http behind HTTPS), e.g. https://mcp.example.com/mcp. Empty = Pigeon on this machine. Set the token with \"Pigeon: Set Remote Token\"; Drafts and Plan modes are still enforced, by the server, for this session."
         }
       }
     }

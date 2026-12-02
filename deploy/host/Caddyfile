@@ -1,0 +1,15 @@
+# TLS for the MCP, and ONLY the MCP: Loft (4410), the team server (4400) and the screen (6080) stay on loopback and are reached over SSH.
+{$PIGEON_MCP_DOMAIN} {
+	@mcp path /mcp /mcp/* /health
+	handle @mcp {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy 127.0.0.1:4430 {
+			flush_interval -1
+		}
+	}
+	handle {
+		respond "Not found" 404
+	}
+}

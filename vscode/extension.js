@@ -131,9 +131,17 @@ class Chat {
     }
     const c = cfg();
     const m = mode();
-    const { args: mcpArgs, env: mcpEnv } = lib.buildMcpArgs(m, k => c.get(k));
-    const pcmd = this.pigeonCmd();
-    const mcpConfig = JSON.stringify({ mcpServers: { pigeon: { command: '/bin/sh', args: ['-c', 'cd "$0" && exec "$@"', this.pigeonDir(pcmd), pcmd, ...mcpArgs], env: mcpEnv } } });
+    let server; // Pigeon on this machine (stdio), or a hosted one (HTTPS + token) when pigeon.remoteUrl is set
+    if (c.get('remoteUrl')) {
+      const r = lib.remoteServer(c.get('remoteUrl'), this.hub.remoteToken, m);
+      if (r.error) return this.emit({ type: 'error', text: r.error });
+      server = r.config;
+    } else {
+      const { args: mcpArgs, env: mcpEnv } = lib.buildMcpArgs(m, k => c.get(k));
+      const pcmd = this.pigeonCmd();
+      server = { command: '/bin/sh', args: ['-c', 'cd "$0" && exec "$@"', this.pigeonDir(pcmd), pcmd, ...mcpArgs], env: mcpEnv };
+    }
+    const mcpConfig = JSON.stringify({ mcpServers: { pigeon: server } });
     // Old chats were started in the workspace folder; their Claude sessions only resume from there.
     if (!this.meta.runDir) this.meta.runDir = this.meta.sessionId ? (this.meta.cwd || workspaceDir()) : RUN_DIR;
     fs.mkdirSync(this.meta.runDir, { recursive: true });
@@ -309,6 +317,11 @@ class Fleet {
   }
   async poll() {
     let next;
+    if (cfg().get('remoteUrl')) { // Loft is on a server: this machine has nothing to poll
+      next = { up: true, running: 0, noProxy: 0, remote: true };
+      if (JSON.stringify(next) !== JSON.stringify(this.state)) { this.state = next; this.hub.broadcastFleet(); }
+      return;
+    }
     try {
       this.profiles = await this.profilesNow();
       const live = this.profiles.filter(p => p.running);
@@ -334,6 +347,9 @@ class Hub {
     this.lastPanel = null;
     this.lastEditor = vscode.window.activeTextEditor;
     this.fleet = new Fleet(this);
+    this.remoteToken = '';
+    context.secrets.get('pigeon.remoteToken').then(t => { this.remoteToken = t || ''; }, () => {});
+    context.subscriptions.push(context.secrets.onDidChange(e => { if (e.key === 'pigeon.remoteToken') context.secrets.get(e.key).then(t => { this.remoteToken = t || ''; }); }));
     context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(ed => { if (ed) this.lastEditor = ed; }));
   }
   newChat() {
@@ -520,7 +536,16 @@ function activate(context) {
       b ? (b.bind(chat), b.panel?.reveal()) : hub.openPanel(chat);
     }),
     vscode.commands.registerCommand('pigeon.stop', () => hub.activeBinding()?.chat?.stop()),
+    vscode.commands.registerCommand('pigeon.setRemoteToken', async () => {
+      const t = await vscode.window.showInputBox({ title: 'Pigeon: token for the hosted server', prompt: 'The PIGEON_MCP_TOKEN from the server. Kept in VS Code\'s secret storage, not in settings.',
+        password: true, ignoreFocusOut: true });
+      if (t === undefined) return;
+      if (!t.trim()) await context.secrets.delete('pigeon.remoteToken'); else await context.secrets.store('pigeon.remoteToken', t.trim());
+      hub.remoteToken = t.trim();
+      vscode.window.showInformationMessage(t.trim() ? 'Pigeon: token saved.' : 'Pigeon: token removed.');
+    }),
     vscode.commands.registerCommand('pigeon.stopAgents', async () => {
+      if (cfg().get('remoteUrl')) return vscode.window.showInformationMessage('Loft runs on your server: ask Pigeon in the chat to stop the agent (it calls agent_stop).');
       const n = await hub.fleet.stopAgents();
       vscode.window.showInformationMessage(n ? `Asked ${n} running profile${n === 1 ? '' : 's'} to stop their agent (the browsers stay open).` : 'No Pigeon browsers are running.');
     }),

@@ -1,0 +1,13 @@
+.git
+.venv
+**/node_modules
+**/.output
+**/.wxt
+web/out
+web/.next
+pigeon/web_ui
+vscode
+tests
+**/__pycache__
+*.pyc
+*.pigeonprofile

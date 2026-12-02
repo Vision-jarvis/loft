@@ -1,0 +1,36 @@
+# Pigeon on one server (a VPS). Both services use the host's network so that "loopback" means the server's loopback: Loft's control plane
+# never leaves the machine, and only Caddy listens on a public port. Linux only (a VPS is).
+#   cp deploy/host/.env.example deploy/host/.env   # fill it in
+#   docker compose -f deploy/host/docker-compose.yml --env-file deploy/host/.env up -d --build
+services:
+  pigeon:
+    build:
+      context: ../..
+      dockerfile: deploy/host/Dockerfile
+    network_mode: host
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - pigeon-data:/data      # accounts, profiles, keys: back this up (it holds the team's encryption keys)
+    shm_size: "1gb"            # Firefox crashes on Docker's default 64 MB /dev/shm
+    stop_grace_period: 90s     # time for open browsers to sync their profile back
+    security_opt:
+      - no-new-privileges:true
+
+  caddy:
+    image: caddy:2-alpine
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      PIGEON_MCP_DOMAIN: ${PIGEON_MCP_DOMAIN:?set PIGEON_MCP_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - pigeon
+
+volumes:
+  pigeon-data:
+  caddy-data:
+  caddy-config:

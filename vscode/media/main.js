@@ -274,6 +274,7 @@
     },
     fleet(m) { // the Loft app, seen from the extension host: up/down, browsers running, any running profile with no proxy
       const c = document.getElementById('fleet');
+      if (m.remote) { c.hidden = false; c.className = 'chip ok'; c.textContent = 'hosted'; c.title = 'Connected to a Pigeon server over HTTPS (pigeon.remoteUrl)'; return; }
       if (!m.up) { c.hidden = false; c.className = 'chip bad'; c.textContent = 'Loft app off'; c.title = 'The Loft app is not answering on 127.0.0.1:4410. Start it with `pigeon app --no-window`.'; return; }
       c.hidden = !m.running;
       c.className = 'chip ' + (m.noProxy ? 'bad' : 'ok');
@@ -464,7 +465,7 @@
 
   // The webview files load fresh from disk, but the extension host only updates on a window reload.
   // If they disagree, say so instead of silently half-working.
-  const UI_VERSION = '0.6.1';
+  const UI_VERSION = '0.7.0';
   const stale = document.getElementById('stale');
   stale.querySelector('button').onclick = () => vscode.postMessage({ type: 'reload' });
 

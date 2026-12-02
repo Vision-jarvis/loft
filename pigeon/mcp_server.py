@@ -36,6 +36,7 @@ server = MCPServer(
     instructions=INSTRUCTIONS,
 )
 
+REQUIRE_PROXY = False  # `--require-proxy`, and always on over HTTP: a server's own IP is a datacenter IP
 SEND_ENABLED = True  # `pigeon mcp --no-send` turns it off: live comments and DMs from the direct tools below are then refused
 SUB_RE = re.compile(r"^[A-Za-z0-9_]{2,21}$")
 USER_RE = re.compile(r"^[A-Za-z0-9_-]{3,20}$")
@@ -71,6 +72,20 @@ def _preview_limits(profile_dir: Optional[str], what: str, user: str = "") -> di
     except Exception as e:
         out["shared"] = {"shared": False, "note": f"not checked: {e}"}
     return out
+
+
+def _sending() -> bool:
+    """Live sends from the direct tools: on for the server and for this request (over HTTP a client may ask for read-only)."""
+    from pigeon.mcp import REQUEST_NO_SEND
+    return SEND_ENABLED and not REQUEST_NO_SEND.get()
+
+
+def _proxy_gate(info: dict) -> Optional[dict]:
+    """With --require-proxy, a direct tool won't open a browser for a profile that has no proxy (it would use this machine's own IP)."""
+    if REQUIRE_PROXY and not info.get("proxy"):
+        return {"ok": False, "error": "This server was started with --require-proxy and this profile has no proxy, so it would use the machine's own IP. "
+                                      "Give the profile a proxy in Loft (proxy_open_loft), then try again."}
+    return None
 
 
 def _no_send() -> dict:
@@ -157,6 +172,8 @@ def browse_reddit_feed(subreddit: str = "webdev", sort: str = "hot", max_posts: 
         return {"ok": False, "error": "subreddit must be a bare subreddit name (letters, digits, _) and sort one of hot/new/top/rising."}
     root, _, user_data = _resolve_paths(profile_dir)
     info = _get_profile_info(profile_dir)
+    if (gate := _proxy_gate(info)):
+        return gate
     opts = prepare_launch(info, user_data, headless=True)
     target_url = f"https://www.reddit.com/r/{subreddit}/{sort}/"
 
@@ -202,6 +219,8 @@ def read_reddit_thread(url: str, dwell_seconds: int = 12, profile_dir: Optional[
         return bad
     root, _, user_data = _resolve_paths(profile_dir)
     info = _get_profile_info(profile_dir)
+    if (gate := _proxy_gate(info)):
+        return gate
     opts = prepare_launch(info, user_data, headless=True)
 
     with Camoufox(**opts) as context:
@@ -240,7 +259,7 @@ def post_reddit_comment(thread_url: str, comment_text: str, dry_run: bool = True
     """
     if (bad := _reddit_or_error(thread_url)):
         return bad
-    if not dry_run and not SEND_ENABLED:
+    if not dry_run and not _sending():
         return _no_send()
     if dry_run:
         return {
@@ -281,6 +300,8 @@ def _live_comment(thread_url: str, comment_text: str, profile_dir: Optional[str]
     root, _, user_data = _resolve_paths(profile_dir)
     limits = _limits_state(root)
     info = _get_profile_info(profile_dir)
+    if (gate := _proxy_gate(info)):
+        return gate
     opts = prepare_launch(info, user_data, headless=True)
 
     with Camoufox(**opts) as context:
@@ -378,7 +399,7 @@ def send_reddit_dm(recipient: str, message: str, dry_run: bool = True, profile_d
     clean_user = recipient.replace("u/", "").strip()
     if not USER_RE.match(clean_user):
         return {"ok": False, "error": f"{recipient!r} isn't a Reddit username."}
-    if not dry_run and not SEND_ENABLED:
+    if not dry_run and not _sending():
         return _no_send()
     if dry_run:
         return {
@@ -421,6 +442,8 @@ def _live_dm(clean_user: str, message: str, profile_dir: Optional[str]) -> dict:
     root, _, user_data = _resolve_paths(profile_dir)
     limits = _limits_state(root)
     info = _get_profile_info(profile_dir)
+    if (gate := _proxy_gate(info)):
+        return gate
     opts = prepare_launch(info, user_data, headless=True)
 
     with Camoufox(**opts) as context:
@@ -578,10 +601,15 @@ def get_proof_screenshot(image_path: str) -> dict:
     }
 
 
-def run(send: bool = True, allow_governor: bool = False, require_proxy: bool = False) -> None:
-    """Mount the orchestrator tools (profiles, fleet, review queue, any op/job) on this server and serve over stdio."""
-    global SEND_ENABLED
+def configure(send: bool = True, allow_governor: bool = False, require_proxy: bool = False) -> None:
+    """Mount the orchestrator tools (profiles, fleet, review queue, any op/job) on this server and set its limits."""
+    global SEND_ENABLED, REQUIRE_PROXY
     from pigeon.mcp import Backend, register
-    SEND_ENABLED = send
+    SEND_ENABLED, REQUIRE_PROXY = send, require_proxy
     register(server, Backend(send=send, allow_governor=allow_governor, require_proxy=require_proxy))
+
+
+def run(send: bool = True, allow_governor: bool = False, require_proxy: bool = False) -> None:
+    """Serve over stdio (Claude Code and the VS Code panel start this themselves)."""
+    configure(send, allow_governor, require_proxy)
     server.run(transport="stdio")

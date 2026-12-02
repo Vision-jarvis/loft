@@ -87,3 +87,16 @@ test('the webview and the extension agree on the version (else the "reload" bann
   const ui = /const UI_VERSION = '([^']+)'/.exec(fs.readFileSync(__dirname + '/../media/main.js', 'utf8'))[1];
   assert.equal(ui, require('../package.json').version);
 });
+
+test('a hosted server: https and a token are required, Drafts and Plan make the session read-only', () => {
+  const ok = L.remoteServer('https://mcp.example.com/mcp', 'tok', 'sends');
+  assert.deepEqual(ok.config, { type: 'http', url: 'https://mcp.example.com/mcp', headers: { Authorization: 'Bearer tok' } });
+  for (const m of ['drafts', 'plan']) assert.equal(L.remoteServer('https://mcp.example.com/mcp', 'tok', m).config.headers['X-Pigeon-No-Send'], '1', m);
+  assert.equal(ok.config.headers['X-Pigeon-No-Send'], undefined, 'sends mode asks for nothing extra');
+  assert.equal(L.remoteServer('https://mcp.example.com', 'tok', 'sends').config.url, 'https://mcp.example.com/mcp', 'the path defaults to /mcp');
+  assert.match(L.remoteServer('http://mcp.example.com/mcp', 'tok', 'sends').error, /https/, 'the token never travels in clear text');
+  assert.ok(L.remoteServer('http://127.0.0.1:4430/mcp', 'tok', 'sends').config, 'plain http is fine to this machine (an SSH tunnel)');
+  assert.match(L.remoteServer('not a url', 'tok', 'sends').error, /web address/);
+  assert.match(L.remoteServer('https://mcp.example.com/mcp', '  ', 'sends').error, /Set Remote Token/);
+  assert.ok(!JSON.stringify(L.remoteServer('https://mcp.example.com/mcp', '', 'sends')).includes('Bearer'));
+});
