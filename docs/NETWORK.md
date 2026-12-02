@@ -73,6 +73,18 @@ reaches another. Because each account should look like its own person:
   each account its own sticky username counts as separate.
 - **At most 2 browsers run at once by default** (set `PIGEON_MAX_LIVE_PROFILES` to the number of accounts the plan includes), counting ones still starting, since each is a full browser.
 
+## Hosted on a server (`pigeon mcp --http`)
+
+Loft, the agent and the MCP all run on the **same** server, so every rule above still holds there: the control plane is loopback (on the server), nothing proxies it, and each browser uses its own account proxy. What is new is one hop: Claude's connection to the MCP crosses the internet.
+
+| Hop | Route | Protection |
+|---|---|---|
+| Claude → MCP (HTTPS) | direct, **not** the account proxy | bearer token (constant-time check, 256-bit), TLS from Caddy, Host allow-list, only `/mcp` and `/health` exposed |
+| MCP → Loft app → browsers | loopback on the server | unchanged |
+| Browser → Reddit | the profile's own proxy | unchanged; `--require-proxy` is on by default because a VPS has a datacenter IP |
+
+A client can make its own session read-only (`X-Pigeon-No-Send: 1`); it can never turn sending on for a server started with `--no-send`. Loft's UI and the screen are reached over SSH (`ssh -L`), never published.
+
 ## What this does not cover
 
 - A proxy only hides the IP. Fingerprint, language and timezone consistency are handled separately (`pigeon/engine.py`).

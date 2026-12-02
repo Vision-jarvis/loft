@@ -248,6 +248,14 @@ def build_parser() -> argparse.ArgumentParser:
     mc.add_argument("--allow-governor", action="store_true", help="let Claude change the daily cap, active hours and pacing (off by default)")
     mc.add_argument("--require-proxy", action="store_true", help="refuse to run any job on a profile that isn't confirmed to be on a proxy")
     mc.add_argument("--no-send", action="store_true", help="leave out every tool that contacts people (send_lead, post_comment, dm/full runs)")
+    mc.add_argument("--http", action="store_true", help="serve over HTTP (Streamable HTTP at /mcp) instead of stdio, for a Loft that runs on a server; needs PIGEON_MCP_TOKEN")
+    mc.add_argument("--host", default="127.0.0.1", help="--http: address to listen on (default 127.0.0.1: put Caddy in front for TLS)")
+    mc.add_argument("--port", type=int, default=4430, help="--http: port (default 4430)")
+    mc.add_argument("--public-host", action="append", default=[], metavar="DOMAIN", help="--http: the domain Caddy serves (repeatable); other Host headers are refused")
+    mc.add_argument("--insecure", action="store_true", help="--http: allow a non-loopback address (only if something else already terminates TLS)")
+    mc.add_argument("--allow-direct-ip", action="store_true", help="--http: let profiles run without a proxy (a server's own IP is a datacenter IP: Reddit distrusts it)")
+    sub.add_parser("mcp-token", help="print a new random token for `pigeon mcp --http`")
+    sub.add_parser("host-init", help="first-boot setup of a Loft that runs on a server: owner account, team, Pigeon extension (deploy/host)")
     sub.add_parser("fetch-browser", help="download the Camoufox browser (~1.3 GB)")
     from .agent.cli import register as register_pigeon
     register_pigeon(sub)
@@ -302,8 +310,20 @@ def main(argv=None) -> None:
         st = extension.install() if args.action == "install" else extension.status()
         print(f"Pigeon extension: {'installed v' + str(st['version']) + ' at ' + st['path'] if st['installed'] else 'NOT installed (run `pigeon extension install`)'}")
         return
+    if args.cmd == "host-init":
+        from .hosting import main as host_init
+        sys.exit(host_init())
+    if args.cmd == "mcp-token":
+        from .mcp_http import new_token
+        print(new_token())
+        return
     if args.cmd == "mcp":
         try:
+            if args.http:
+                from .mcp_http import serve
+                serve(args.host, args.port, send=not args.no_send, allow_governor=args.allow_governor,
+                      require_proxy=args.require_proxy or not args.allow_direct_ip, public_hosts=args.public_host, insecure=args.insecure)
+                return
             from .mcp_server import run
             run(send=not args.no_send, allow_governor=args.allow_governor, require_proxy=args.require_proxy)
         except ImportError:

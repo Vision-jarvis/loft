@@ -1,5 +1,7 @@
 # Deploying the Pigeon server
 
+> Looking to run Loft's browsers and the MCP on a server so Claude can reach them from anywhere? That's [host/README.md](host/README.md) (a Hostinger VPS). This page is the team server only.
+
 The server stores accounts, teams and **encrypted** profile data. It never
 launches a browser, so its image has no camoufox/playwright. Clients and cloud
 runners install `pigeon[client]` separately.

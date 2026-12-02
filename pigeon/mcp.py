@@ -19,6 +19,7 @@ The daily cap, active hours and pacing can't be changed from here unless the ser
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import functools
 import os
 import time
@@ -33,6 +34,8 @@ from .netguard import direct_client, require_loopback
 MAX_LIVE_DEFAULT = 2  # browsers running at once (each is a full Camoufox); the plan allowance (PIGEON_MAX_LIVE_PROFILES) overrides
 RUN_MODES = ("find", "dm", "full")
 SENDING_MODES = ("dm", "full")
+# Over HTTP a client can ask for a read-only session (header X-Pigeon-No-Send: 1, see mcp_http.py). Set per request; it can only tighten.
+REQUEST_NO_SEND: contextvars.ContextVar[bool] = contextvars.ContextVar("pigeon_request_no_send", default=False)
 CONTACT_JOBS = ("send", "post", "submit", "reply", "reply_comment")  # jobs that reach other people on Reddit
 # Settings that bound how hard an account is pushed. Raising them is how accounts get banned, so they need --allow-governor.
 GOVERNOR_KEYS = ("daily_dm_cap", "comments_per_day", "active_start", "active_end", "min_gap_sec", "max_gap_sec", "warmup", "pace",
@@ -68,7 +71,7 @@ class Backend:
         # Claude's side of the network boundary: local control plane, no proxy (see netguard.py)
         self.base = (base or require_loopback(os.environ.get("PIGEON_API_BASE") or "http://127.0.0.1:4410/v1", "PIGEON_API_BASE")).rstrip("/")
         self.key = key or os.environ.get("PIGEON_API_KEY") or _local_key()
-        self.send = send
+        self._send = send
         self.allow_governor = allow_governor
         self.require_proxy = require_proxy
         from . import allowance
@@ -76,6 +79,11 @@ class Backend:
         self.home = home
         self._claude_writes_on: set[int] = set()
         self.http = direct_client(base_url=self.base, headers={"X-API-Key": self.key}, timeout=30.0, transport=transport)
+
+    @property
+    def send(self) -> bool:
+        """Sending is on for the server AND for this request: over HTTP a client may ask for a read-only session (it can only tighten)."""
+        return self._send and not REQUEST_NO_SEND.get()
 
     # ---- profiles (the desktop app's /v1 API) ----
     def _api(self, method: str, path: str, body: dict | None = None) -> Any:
@@ -155,6 +163,12 @@ class Backend:
         """Open the Loft app (Accounts page) in the person's browser so they can add or change a proxy themselves. Claude never handles the proxy's credentials."""
         import webbrowser
         url = self.base.rsplit("/v1", 1)[0] + "/#accounts"
+        if os.environ.get("PIGEON_HOSTED"):  # Loft runs on a server: a browser opened here would open on the server, where nobody is looking
+            who = f" Profile {pid}: open its menu, choose Edit, and fill in Proxy (use Test to check it)." if pid is not None else ""
+            return {"opened": False, "url": url, "hosted": True,
+                    "note": "Loft runs on your server, so I can't open it for you. Open an SSH tunnel from your computer: "
+                            f"`ssh -L 4410:127.0.0.1:4410 <you>@<your-server>`, then open {url} in your browser.{who} "
+                            "Ask the person to tell you when it's saved, then call proxy_check again."}
         try:
             opened = webbrowser.open(url)
         except Exception:
@@ -212,7 +226,7 @@ class Backend:
         if mode not in RUN_MODES:
             raise RuntimeError(f"mode must be one of {', '.join(RUN_MODES)}")
         if mode in SENDING_MODES and not self.send:
-            raise RuntimeError("This server was started with --no-send, so only mode 'find' is allowed.")
+            raise RuntimeError("Sending is off here (--no-send, or this session is read-only), so only mode 'find' is allowed.")
         return self.job(pid, "run", mode=mode, minutes=minutes)
 
     def stop(self, pid: int) -> dict:
@@ -409,7 +423,7 @@ class Backend:
 
     def _need_send(self) -> None:
         if not self.send:
-            raise RuntimeError("This server was started with --no-send.")
+            raise RuntimeError("Sending is off here (--no-send, or this session is read-only).")
 
     # ---- finding is Claude's job too: it queues what it found, the same way it queues what it writes ----
     def leads_add(self, pid: int, leads: list[dict]) -> dict:

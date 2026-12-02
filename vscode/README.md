@@ -11,7 +11,7 @@ It runs your installed `claude` CLI (so it uses your existing Claude login) with
 
 ## Install (dev)
 ```bash
-ln -s "$PWD" ~/.vscode/extensions/pigeon.pigeon-vscode-0.6.1   # then: Developer: Reload Window
+ln -s "$PWD" ~/.vscode/extensions/pigeon.pigeon-vscode-0.7.0   # then: Developer: Reload Window
 # or: open this folder in VS Code and press F5 (Extension Development Host)
 ```
 Open with **Cmd+Alt+P** (editor, beside Claude Code) or the 🕊 activity-bar icon (sidebar). Both show the same session. The Loft app has to be running: `pigeon app --no-window`.
@@ -39,8 +39,11 @@ Read from the Loft app by the extension itself (not through Claude): **N browser
 - Browsers: your plan's allowance caps how many run at once and how many profiles exist (default 2). `pigeon.maxBrowsers` overrides it for the MCP server.
 - **Pigeon: Stop All Agents** asks every running profile to stop its agent (the browsers stay open). Stopping a chat only stops Claude; a running agent job carries on until it finishes.
 
+## A hosted Pigeon (Loft on a server)
+Set `pigeon.remoteUrl` to your server's MCP address (`https://mcp.example.com/mcp`, see `deploy/host/README.md`) and run **Pigeon: Set Remote Token**. The panel then connects to it over HTTPS instead of starting `pigeon mcp` here; the header chip says **hosted**. Drafts and Plan still work: the panel asks the server to make the session read-only and the server enforces it. Local-only things (the browsers chip, Stop All Agents) don't apply: ask Claude to stop an agent. Clear `pigeon.remoteUrl` to go back to a local Pigeon.
+
 ## Settings
-`pigeon.mode`, `pigeon.command`, `pigeon.claudePath`, `pigeon.model`, `pigeon.permissionMode`, `pigeon.requireProxy`, `pigeon.maxBrowsers`, `pigeon.showThinking`, `pigeon.extraArgs`. (`pigeon.allowSend` is deprecated: use `pigeon.mode`.) `--allow-governor` is deliberately not exposed.
+`pigeon.mode`, `pigeon.remoteUrl`, `pigeon.command`, `pigeon.claudePath`, `pigeon.model`, `pigeon.permissionMode`, `pigeon.requireProxy`, `pigeon.maxBrowsers`, `pigeon.showThinking`, `pigeon.extraArgs`. (`pigeon.allowSend` is deprecated: use `pigeon.mode`.) `--allow-governor` is deliberately not exposed.
 
 ## Tests
 `node --test test/tools.test.js test/fleet.test.js` (cards, LIVE rules, flags, prompt, the Loft watcher), and from the repo root `pytest tests/test_vscode_tools.py`.

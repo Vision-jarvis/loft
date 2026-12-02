@@ -273,6 +273,8 @@ pigeon app --no-window                         # the profile API the orchestrato
 claude mcp add pigeon -- pigeon mcp            # add --no-send for a read-and-draft-only Claude
 ```
 
+**On a server instead of your machine:** `pigeon mcp --http` serves the same tools over HTTPS (Streamable HTTP at `/mcp`) with a bearer token (`pigeon mcp-token`, then `PIGEON_MCP_TOKEN`), and `deploy/host/` packages Loft, the team server, a screen you can sign in on, and this MCP for a Hostinger VPS: see [deploy/host/README.md](deploy/host/README.md). Claude Code connects with `claude mcp add --transport http pigeon https://<domain>/mcp --header "Authorization: Bearer <token>"`; the VS Code panel has `pigeon.remoteUrl`. A server's own IP is a datacenter IP, so HTTP mode starts with `--require-proxy`.
+
 | Tools | |
 |---|---|
 | Start here | `playbooks` (every kind of job, one line each) and `playbook(name)` (the exact tool calls, what to check, when to stop). Also in [docs/PLAYBOOKS.md](docs/PLAYBOOKS.md). |
