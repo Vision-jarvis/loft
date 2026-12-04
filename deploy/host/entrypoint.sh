@@ -33,7 +33,7 @@ fi
 start env -u PIGEON_OWNER_PASSWORD pigeon server --host 127.0.0.1 --port "$SERVER_PORT" --data "${PIGEON_DATA_DIR:-/data}/server"
 until curl -fsS "http://127.0.0.1:$SERVER_PORT/health" >/dev/null 2>&1; do sleep 0.5; done
 
-start env -u PIGEON_OWNER_PASSWORD PIGEON_UNIQUE_IP="${PIGEON_UNIQUE_IP:-1}" pigeon app --no-window --port "$APP_PORT"
+start env -u PIGEON_OWNER_PASSWORD PIGEON_UNIQUE_IP="${PIGEON_UNIQUE_IP:-1}" PIGEON_MAX_PROFILES="${PIGEON_MAX_PROFILES:-}" PIGEON_PROXY_POOL_FILE="${PIGEON_PROXY_POOL_FILE:-}" pigeon app --no-window --port "$APP_PORT"
 pigeon host-init || { log "setup needs your attention (see above)"; stop_all; exit 1; }
 unset PIGEON_OWNER_PASSWORD
 

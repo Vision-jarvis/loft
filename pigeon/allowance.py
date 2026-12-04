@@ -24,9 +24,22 @@ def browsers() -> int:
     return n if n > 0 else DEFAULT
 
 
+def profiles() -> int:
+    """Maximum stored profiles allowed (`PIGEON_MAX_PROFILES` overrides `browsers()`, e.g. 25 pooled accounts with 1 concurrent VM browser)."""
+    raw = os.environ.get("PIGEON_MAX_PROFILES")
+    if raw:
+        try:
+            n = int(raw)
+            if n > 0:
+                return n
+        except ValueError:
+            pass
+    return browsers()
+
+
 def refusal(kind: str, have: int, adding: int = 1) -> str | None:
     """None if `adding` more is fine, else the sentence to show the person."""
-    n = browsers()
+    n = profiles() if kind == "profile" else browsers()
     if have + adding <= n:
         return None
     if kind == "profile":

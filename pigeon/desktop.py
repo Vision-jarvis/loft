@@ -227,15 +227,23 @@ def make_app() -> FastAPI:
             raise BadInput(str(e))
 
     def new_profile(c: Client, tid: int, body: NewProfile) -> dict:
-        from . import extension
+        from . import extension, proxy_pool
         from .engine import default_canvas, host_os, new_fingerprint
         extension.require()  # a profile can't be created before the Pigeon extension is installed
+        existing = c.profiles(tid)
         from . import allowance
-        if (why := allowance.refusal("profile", len(c.profiles(tid)))):
+        if (why := allowance.refusal("profile", len(existing))):
             raise HTTPException(403, why)
         body.start_url = reddit_start(body.start_url)
         os_name = body.os or host_os()
         proxy = parse_proxy(body.proxy or None)
+        try:
+            if proxy is None:
+                proxy = proxy_pool.allocate_proxy(existing)
+            elif os.environ.get("PIGEON_UNIQUE_IP") == "1":
+                proxy_pool.validate_proxy_assignment(proxy, existing)
+        except proxy_pool.ProxyPoolError as e:
+            raise HTTPException(409, str(e))
         if proxy and body.proxy_name.strip():
             proxy["name"] = body.proxy_name.strip()[:60]  # kept inside the encrypted proxy; the launcher only passes server/user/password
         return c.create_profile(tid, name=body.name, os=os_name, proxy=proxy,
@@ -243,14 +251,27 @@ def make_app() -> FastAPI:
                                 canvas=body.canvas or default_canvas(os_name), fingerprint=new_fingerprint(os_name))
 
     def bulk(c: Client, tid: int, body: BulkIn) -> list:
-        from . import extension
+        from . import extension, proxy_pool
         from .engine import bulk_create
         extension.require()
+        existing = c.profiles(tid)
         from . import allowance
-        if (why := allowance.refusal("profile", len(c.profiles(tid)), max(1, body.count))):
+        if (why := allowance.refusal("profile", len(existing), max(1, body.count))):
             raise HTTPException(403, why)
         body.start_url = reddit_start(body.start_url)
         proxies = [parse_proxy(p) for p in body.proxies if p.strip()] or None
+        try:
+            if proxies is None:
+                proxies = proxy_pool.allocate_batch(existing, max(1, body.count))
+            elif os.environ.get("PIGEON_UNIQUE_IP") == "1":
+                from .engine import proxy_session_key
+                keys = [proxy_session_key(p) for p in proxies]
+                if len(set(keys)) < len(keys) or len(proxies) < max(1, body.count):
+                    raise HTTPException(409, "Each created Reddit account requires its own unique proxy (duplicate or insufficient proxies supplied).")
+                for p in proxies:
+                    proxy_pool.validate_proxy_assignment(p, existing)
+        except proxy_pool.ProxyPoolError as e:
+            raise HTTPException(409, str(e))
         from .engine import default_canvas, host_os
         os_name = body.os or host_os()
         return bulk_create(c, tid, body.count, name=body.name, os_name=os_name, proxies=proxies, tags=body.tags,
@@ -266,7 +287,14 @@ def make_app() -> FastAPI:
         label = body.proxy_name.strip()[:60] if body.proxy_name is not None else None
         if body.proxy is not None:
             if body.proxy.strip():
-                f["proxy"] = parse_proxy(body.proxy)
+                px = parse_proxy(body.proxy)
+                if os.environ.get("PIGEON_UNIQUE_IP") == "1":
+                    from . import proxy_pool
+                    try:
+                        proxy_pool.validate_proxy_assignment(px, c.profiles(team(c)), pid=pid)
+                    except proxy_pool.ProxyPoolError as e:
+                        raise HTTPException(409, str(e))
+                f["proxy"] = px
                 if label is None:  # a new address keeps the old label unless one is given
                     label = ((c.profile(pid).get("proxy") or {}).get("name") or "")
                 if label:
