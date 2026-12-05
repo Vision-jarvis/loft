@@ -179,8 +179,13 @@ class Backend:
         prof = next((p for p in self._api("GET", "/profiles") if p["id"] == pid), None)
         if prof is None:
             raise RuntimeError(f"No profile {pid}.")
-        configured = bool(prof.get("proxy_host"))
-        out: dict = {"id": pid, "name": prof.get("name"), "proxy_configured": configured, "proxy_host": prof.get("proxy_host") or None}
+        host = prof.get("proxy_host") or ""
+        if not host and (srv := ((prof.get("proxy") or {}).get("server") or "").strip()):
+            from urllib.parse import urlsplit
+            u = urlsplit(srv if "://" in srv else ("http://" + srv))
+            host = f"{u.hostname}:{u.port}" if u and u.port else (u.hostname if u and u.hostname else "")
+        configured = bool(host)
+        out: dict = {"id": pid, "name": prof.get("name"), "proxy_configured": configured, "proxy_host": host or None}
         live_on: bool | None = None
         if self._is_live(pid):
             net = self.status(pid).get("network") or {}
@@ -189,7 +194,7 @@ class Backend:
             out["proxy_name"] = net.get("proxy_name") or None
         if configured and live_on is not False:
             out["verdict"] = "connected"
-            out["ask_person"] = (f"Profile {pid} ({prof.get('name')}) is on a proxy ({prof.get('proxy_host')}). Keep it, or change it? "
+            out["ask_person"] = (f"Profile {pid} ({prof.get('name')}) is on a proxy ({host}). Keep it, or change it? "
                                  "If they want to change it, call proxy_open_loft.")
         else:
             out["verdict"] = "not connected"

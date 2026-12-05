@@ -153,3 +153,21 @@ def test_read_public_reddit_off_proxy(monkeypatch):
     assert out["proxy_bytes"] == 0
     assert out["kind"] == "feed"
     assert out["posts"][0]["author"] == "founder1"
+
+
+def test_proxy_check_accepts_server_proxy_without_exposing_credentials():
+    import httpx
+    b = pm.Backend(
+        base="http://x/v1",
+        key="k",
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json=[{
+            "id": 1,
+            "name": "My Reddit account",
+            "proxy": {"server": "http://p.webshare.io:80", "username": "siawaiso-773770", "password": "secret"},
+        }])),
+    )
+    res = b.proxy_check(1)
+    assert res["proxy_configured"] is True
+    assert res["verdict"] == "connected"
+    assert res["proxy_host"] == "p.webshare.io:80"
+    assert "secret" not in json.dumps(res) and "siawaiso" not in json.dumps(res)

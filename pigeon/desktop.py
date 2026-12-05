@@ -326,8 +326,13 @@ def make_app() -> FastAPI:
         return m
 
     def with_local(ps: list, users: Optional[dict] = None) -> list:
+        from urllib.parse import urlsplit
         from . import engine
         for p in ps:
+            px = p.get("proxy") or {}
+            srv = (px.get("server") or "").strip()
+            u = urlsplit(srv if "://" in srv else ("http://" + srv)) if srv else None
+            p["proxy_host"] = (f"{u.hostname}:{u.port}" if u.port else u.hostname or "") if (u and u.hostname) else ""
             p["running_here"] = jobs.alive(f"run-{p['id']}")
             p["live"] = control.is_live(p["id"], engine.PROFILES)
             p["reddit"] = {"signed_in": reddit_signed_in(engine.PROFILES / str(p["id"]) / "data"), "user": (users or {}).get(p["id"])}
