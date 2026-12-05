@@ -12,7 +12,7 @@ dist/
 pigeon/web_ui/
 
 # local test session profiles and artifacts
-/reddit_session_data/
+/reddit_session_data*/
 *.png
 /test_*.py
 /warmup_*.py
