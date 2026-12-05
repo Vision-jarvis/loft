@@ -39,7 +39,7 @@ REQUEST_NO_SEND: contextvars.ContextVar[bool] = contextvars.ContextVar("pigeon_r
 CONTACT_JOBS = ("send", "post", "submit", "reply", "reply_comment")  # jobs that reach other people on Reddit
 # Settings that bound how hard an account is pushed. Raising them is how accounts get banned, so they need --allow-governor.
 GOVERNOR_KEYS = ("daily_dm_cap", "comments_per_day", "active_start", "active_end", "min_gap_sec", "max_gap_sec", "warmup", "pace",
-                 "max_upvotes_per_session", "posts_per_day", "session_minutes")
+                 "max_upvotes_per_session", "posts_per_day", "session_minutes", "daily_mb_cap")
 
 
 def _job_kinds() -> tuple[str, ...]:

@@ -49,6 +49,7 @@ def with_agent(client: Client, pid: int, fn: Callable[[Agent], object], *, headl
     the profile (cookies, Pigeon state) still uploads; with `reraise_interrupt` the KeyboardInterrupt is raised again once
     that sync is done (so a multi-account rotation can stop)."""
     from ..control import SessionControl
+    from ..session import track_bandwidth
     from .attach import PigeonHost
 
     central = central_for(client, pid)
@@ -58,6 +59,7 @@ def with_agent(client: Client, pid: int, fn: Callable[[Agent], object], *, headl
         page = context.pages[0] if context.pages else context.new_page()
         host = PigeonHost(pid, home, central)
         st = host.st  # one State, shared by the agent and the control channel
+        track_bandwidth(context, st)
         bridge = Bridge(page, pace if pace is not None else st.settings["pace"])
         host.should_stop = getattr(context, "pigeon_stop", lambda: False)  # Ctrl+C / `pigeon stop` / the desktop's stop button
         bridge.on_tick = host.tick_for(bridge)  # control requests are answered on this thread, between the agent's steps

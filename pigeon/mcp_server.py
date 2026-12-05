@@ -13,6 +13,7 @@ import re
 import time
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import urlencode, urlsplit
 
 from mcp.server.mcpserver import MCPServer
 
@@ -21,6 +22,7 @@ from pigeon.agent import governor
 from pigeon import shared
 from pigeon.agent.bridge import Bridge
 from pigeon.mcp import INSTRUCTIONS
+from pigeon.netguard import direct_client
 from pigeon.reddit_only import install_guard, is_reddit_url
 from pigeon.logging_sop import (
     DEFAULT_LOGGING_CONFIG,
@@ -599,6 +601,67 @@ def get_proof_screenshot(image_path: str) -> dict:
         "format": p.suffix.lstrip("."),
         "base64": b64
     }
+
+
+def _public_reddit_url(subreddit: str, url: str, sort: str, query: str, limit: int) -> tuple[str | None, dict | None]:
+    lim = max(1, min(int(limit or 10), 25))
+    if url:
+        if (bad := _reddit_or_error(url)):
+            return None, bad
+        u = urlsplit(url.strip())
+        path = (u.path or "/").rstrip("/")
+        if not path.endswith(".json"):
+            path = f"{path}.json"
+        return f"https://www.reddit.com{path}?{urlencode({'limit': lim, 'raw_json': 1})}", None
+    if not SUB_RE.match(subreddit or "") or sort not in ("hot", "new", "top", "rising"):
+        return None, {"ok": False, "error": "Pass either a reddit.com url or a valid subreddit + sort (hot/new/top/rising)."}
+    if query.strip():
+        qs = urlencode({"q": query.strip(), "restrict_sr": 1, "sort": "new", "limit": lim, "raw_json": 1})
+        return f"https://www.reddit.com/r/{subreddit}/search.json?{qs}", None
+    return f"https://www.reddit.com/r/{subreddit}/{sort}.json?{urlencode({'limit': lim, 'raw_json': 1})}", None
+
+
+def _parse_public_listing(data: Any, limit: int) -> dict:
+    if isinstance(data, list) and data:
+        p = ((data[0].get("data") or {}).get("children") or [{}])[0].get("data") or {}
+        raw_comments = (data[1].get("data") or {}).get("children") or [] if len(data) > 1 else []
+        comments = [{"author": c["data"].get("author"), "body": (c["data"].get("body") or "")[:1200], "score": c["data"].get("score")}
+                    for c in raw_comments[:limit] if isinstance(c, dict) and c.get("kind") == "t1"]
+        return {"kind": "thread", "post": {"title": p.get("title"), "author": p.get("author"), "subreddit": p.get("subreddit"),
+                                           "selftext": (p.get("selftext") or "")[:4000], "url": p.get("permalink"), "score": p.get("score")},
+                "comments": comments}
+    children = ((data.get("data") or {}).get("children") or []) if isinstance(data, dict) else []
+    posts = [{"id": c["data"].get("id"), "title": c["data"].get("title"), "author": c["data"].get("author"),
+              "subreddit": c["data"].get("subreddit"), "permalink": c["data"].get("permalink"),
+              "body": (c["data"].get("selftext") or "")[:1000], "score": c["data"].get("score"),
+              "num_comments": c["data"].get("num_comments"), "created_utc": c["data"].get("created_utc")}
+             for c in children[:limit] if isinstance(c, dict) and isinstance(c.get("data"), dict)]
+    return {"kind": "feed", "post_count": len(posts), "posts": posts}
+
+
+@server.tool()
+def read_public_reddit(subreddit: str = "", url: str = "", sort: str = "hot", query: str = "", limit: int = 10) -> dict:
+    """Reads public Reddit feeds, searches, or threads off-proxy via Reddit JSON (0 residential proxy bytes used).
+
+    Args:
+        subreddit: Subreddit name without 'r/' (used when url is omitted).
+        url: Full reddit.com thread or subreddit URL.
+        sort: Feed sort ('hot', 'new', 'top', 'rising') when browsing a subreddit.
+        query: Optional search query inside the subreddit.
+        limit: Max posts or top-level comments to return (1-25, default 10).
+    """
+    target, err = _public_reddit_url(subreddit, url, sort, query, limit)
+    if err:
+        return err
+    try:
+        with direct_client(timeout=15.0, headers={"User-Agent": "Mozilla/5.0 (compatible; PigeonResearch/1.0)"}) as c:
+            r = c.get(target)
+        if r.status_code != 200:
+            return {"ok": False, "status": r.status_code, "url": target,
+                    "error": f"Public Reddit JSON returned HTTP {r.status_code}; fall back to browse_reddit_feed or read_reddit_thread."}
+        return {"ok": True, "url": target, "proxy_bytes": 0, **_parse_public_listing(r.json(), max(1, min(int(limit or 10), 25)))}
+    except Exception as e:
+        return {"ok": False, "url": target, "error": f"Public Reddit read failed: {e}"}
 
 
 def configure(send: bool = True, allow_governor: bool = False, require_proxy: bool = False) -> None:

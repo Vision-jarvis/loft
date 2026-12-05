@@ -26,8 +26,22 @@ def in_active_hours(s: dict, now: datetime | None = None) -> bool:
     return a <= h < b if a < b else (h >= a or h < b)
 
 
+def check_bandwidth(st: State) -> dict:
+    """{'ok': True} or {'ok': False, 'reason'} when the profile reached its daily proxy MB cap."""
+    cap_mb = st.settings.get("daily_mb_cap") or 0
+    if cap_mb <= 0:
+        return {"ok": True}
+    used_mb = int(st.get_daily().get("bytes", 0)) / (1024 * 1024)
+    if used_mb >= cap_mb:
+        return {"ok": False, "reason": f"Daily bandwidth cap reached ({used_mb:.1f}/{cap_mb} MB)"}
+    return {"ok": True}
+
+
 def check_dm(st: State) -> dict:
     """{'ok': True} or {'ok': False, 'reason', 'hard', 'wait'}. `hard` means: stop trying this session."""
+    bw = check_bandwidth(st)
+    if not bw["ok"]:
+        return dict(ok=False, hard=True, reason=bw["reason"])
     s, d, now = st.settings, st.get_daily(), time.time()
     if d["paused_until"] > now:
         until = time.strftime("%H:%M", time.localtime(d["paused_until"]))
@@ -66,6 +80,9 @@ def pause_for(st: State, seconds: float) -> None:
 
 def check_comment(st: State, now: float | None = None) -> dict:
     """{'ok': True} or {'ok': False, 'reason'}: the same pause, and a per-day cap, for public comments."""
+    bw = check_bandwidth(st)
+    if not bw["ok"]:
+        return {"ok": False, "reason": bw["reason"]}
     d, s = st.get_daily(), st.settings
     now = now or time.time()
     if d["paused_until"] > now:

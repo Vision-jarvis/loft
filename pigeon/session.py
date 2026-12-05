@@ -13,6 +13,31 @@ from .engine import proxy_session_key
 from .agent.attach import PigeonHost
 
 
+def track_bandwidth(context, st, *, save_step: int = 262_144) -> None:
+    """Count response Content-Length bytes on a Playwright context into State without blocking the event loop."""
+    pending = [0]
+
+    def on_response(resp) -> None:
+        try:
+            headers = getattr(resp, "headers", None) or {}
+            cl = headers.get("content-length") or headers.get("Content-Length") or ""
+            size = int(cl) if str(cl).isdigit() else 2048
+            if size <= 0:
+                return
+            st.record_bytes(size, flush=False)
+            pending[0] += size
+            if pending[0] >= save_step:
+                pending[0] = 0
+                st.save()
+        except Exception:
+            pass
+
+    try:
+        context.on("response", on_response)
+    except Exception:
+        pass
+
+
 def interactive(context, pid: int, info: dict, *, home: Path, log: Callable[[str], None] = print,
                 tick: float = 0.4, host_factory=PigeonHost, client=None,
                 should_stop: Callable[[], bool] = lambda: False, exit_ip: str = "") -> None:
@@ -31,6 +56,7 @@ def interactive(context, pid: int, info: dict, *, home: Path, log: Callable[[str
         from .agent.central import CentralBrain
         central = CentralBrain(client, info["team_id"], pid)
     host = host_factory(pid, home, central)
+    track_bandwidth(context, host.st)
     px = info.get("proxy") or {}  # whether this browser is on a proxy, and its label: never the address or the credentials
     # proxy_id says "same proxy as that profile?" without the address or credentials (a hash of server+username: a gateway that hands each
     # account its own sticky username is different identities on one host). exit_ip_id hashes the measured exit IP without exposing it.

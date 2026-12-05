@@ -20,7 +20,7 @@ DEFAULT_SETTINGS = dict(
     active_start=9, active_end=21, min_gap_sec=60, max_gap_sec=180, pace=1.0, min_fit=70,
     session_minutes=30, upvotes=True, max_upvotes_per_session=10, dm_mode="ai", approve_ai_drafts=True,
     ai_guidance="", writer="ai", comments_per_day=10, use_team_setup=True, auto_check_replies=True, posts_per_day=1,
-    logging_config=dict(DEFAULT_LOGGING_CONFIG),
+    daily_mb_cap=150, logging_config=dict(DEFAULT_LOGGING_CONFIG),
 )
 DEFAULT_TEMPLATE = ("{Hey|Hi|Hello} {name}, saw your post in r/{subreddit} about {topic}. "
                     "I'm building something that helps with exactly that — {happy to share|would love your take} if useful?")
@@ -62,7 +62,7 @@ class State:
         self.posted: list[dict] = d.get("posted", [])  # posts the agent submitted
         self.template_undo: str | None = d.get("template_undo")  # the template before the last AI spin
         self.team_version: int = d.get("team_version", 0)  # the team setup version this account last pulled
-        self.daily = d.get("daily") or dict(date=_today(), count=0, posts=0, next_dm_at=0.0, paused_until=0.0)
+        self.daily = d.get("daily") or dict(date=_today(), count=0, posts=0, bytes=0, next_dm_at=0.0, paused_until=0.0)
         self.stats = d.get("stats") or dict(scanned=0, leads=0, upvotes=0, dms=0, errors=0, posts=0)
         self.logs: list[dict] = d.get("log", [])
         # everyone this account ever messaged (lower-cased username -> when). Clearing leads never removes anyone from it,
@@ -111,10 +111,23 @@ class State:
     # ---- daily -------------------------------------------------------------------------------
     def get_daily(self) -> dict:
         if self.daily.get("date") != _today():  # new day: counter resets, pauses and spacing carry over
-            self.daily = dict(date=_today(), count=0, posts=0, comments=0, next_dm_at=self.daily.get("next_dm_at", 0.0),
+            self.daily = dict(date=_today(), count=0, posts=0, comments=0, bytes=0,
+                              next_dm_at=self.daily.get("next_dm_at", 0.0),
                               paused_until=self.daily.get("paused_until", 0.0))
             self.save()
+        self.daily.setdefault("bytes", 0)
         return self.daily
+
+    def record_bytes(self, n: int, *, flush: bool = False) -> int:
+        """Accumulate observed proxy download bytes for today; optionally flush to disk."""
+        d = self.get_daily()
+        d["bytes"] = int(d.get("bytes", 0)) + max(0, int(n))
+        if flush:
+            self.save()
+        return d["bytes"]
+
+    def mb_used_today(self) -> float:
+        return round(int(self.get_daily().get("bytes", 0)) / (1024 * 1024), 2)
 
     # ---- leads (keyed by lower-cased username) -------------------------------------------------
     def get_lead(self, username: str) -> dict | None:

@@ -176,6 +176,10 @@ class Agent:
 
     # ---------------------------------------------------------------- browsing
     def visit_subreddit(self, sub: dict) -> None:
+        bw = governor.check_bandwidth(self.st)
+        if not bw["ok"]:
+            self.st.log("warn", bw["reason"])
+            return
         name = sub["name"]
         self.st.log("info", f"Browsing r/{name}")
         self.record("action.browse", f"r/{name}")
@@ -413,6 +417,10 @@ class Agent:
                 return
             while time.time() < end:
                 self.b.check()
+                bw = governor.check_bandwidth(self.st)
+                if not bw["ok"]:
+                    self.st.log("warn", bw["reason"])
+                    break
                 sub = self.pick_subreddit()
                 if not sub:
                     break

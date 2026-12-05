@@ -78,6 +78,7 @@
     send_reddit_dm: ['✉️', i => (i.dry_run === false ? `Sending DM to u/${n(i.recipient)}` : `Drafting DM to u/${n(i.recipient)} (dry run)`), 'direct', i => (i.recipient ? `u/${i.recipient}` : '')],
     configure_logging_sop: ['📋', i => `Logging preset: ${i.preset || 'standard'}`, 'write'],
     get_proof_screenshot: ['📸', () => 'Loading proof screenshot', 'read'],
+    read_public_reddit: ['🔎', i => (i.subreddit ? `Public scan r/${i.subreddit}` : 'Public Reddit read'), 'read'],
   };
 
   // Jobs and ops that send, reply or publish. Anything else the agent runs only reads, grades and queues.

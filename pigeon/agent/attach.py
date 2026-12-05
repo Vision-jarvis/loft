@@ -94,6 +94,7 @@ class PigeonHost:
             leads[l["status"]] = leads.get(l["status"], 0) + 1
         return dict(state=self.state, job=self.job, mode=self.mode, since=self.since, last=self.last,
                     error=(self.last or {}).get("error"), stats=dict(st.stats), daily=dict(st.get_daily()),
+                    bandwidth=dict(used_mb=st.mb_used_today(), cap_mb=st.settings.get("daily_mb_cap") or 0),
                     product=(st.product or {}).get("name"), leads=leads, central=bool(self.central),
                     log=[dict(e) for e in st.logs[-8:]], cap=governor.effective_cap(st.settings),
                     network=dict(getattr(self, "network", None) or {}))

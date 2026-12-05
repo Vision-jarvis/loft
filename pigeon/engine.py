@@ -309,7 +309,11 @@ def camoufox_options(info: dict, user_data_dir: Path, headless: bool = False) ->
         i_know_what_im_doing=True,  # the fingerprint is pinned on purpose: that's what keeps a profile stable
         # One IP per profile. On dual-stack networks (e.g. Airtel) pages arrive over IPv6 while WebRTC shows
         # the IPv4 address, and checkers read two IPs as "hiding your real IP" (BrowserScan -10%, measured).
-        firefox_user_prefs={"network.dns.disableIPv6": True},
+        firefox_user_prefs={
+            "network.dns.disableIPv6": True,
+            "media.autoplay.default": 5,
+            "media.autoplay.blocking_policy": 2,
+        },
     )
     if not opts["canvas_noise"] and info.get("os") != host_os():
         raise PigeonError(400, f"canvas 'real' needs a {host_os()} profile on this machine; this one is {info.get('os')}")
